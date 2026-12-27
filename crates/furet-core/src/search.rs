@@ -569,7 +569,7 @@ pub fn is_package(name: &str) -> bool {
 
 /// macOS's data volume, which shares `/`'s device and is already reached through the firmlinks
 /// (`/Users`, `/Applications`...): searching into it would find everything twice.
-fn is_data_volume(parent: &Path, name: &str) -> bool {
+pub(crate) fn is_data_volume(parent: &Path, name: &str) -> bool {
   cfg!(target_os = "macos") && name == "Data" && parent == Path::new("/System/Volumes")
 }
 

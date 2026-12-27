@@ -73,6 +73,7 @@ just release [--publish]           # signed, notarized DMG and appcast
 just website                       # typecheck and build furet.app
 cargo run --release -p furet-core --example bench_list -- <dir>          # listing and sort timings
 cargo run --release -p furet-core --example bench_search -- <dir> [query,query...] [--contents]  # walk and query timings, top results
+cargo run --release -p furet-core --example bench_index -- <dir>[,<dir>...] [query,...] [--search | --compare | --all | --scope <dir> | --churn | --save <file> | --resume <file>]  # the whole-disk index against Search: build, memory, keystrokes, snapshot, catch-up
 ```
 
 The Rust tests also run on Linux, where there are no packages (`.app` and the like are plain folders): keep macOS-only expectations behind `cfg!(target_os = "macos")`.

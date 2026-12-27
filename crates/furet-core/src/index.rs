@@ -10,21 +10,38 @@
 //! - in the name alone: its score depends on the name only, so it is computed once per name;
 //! - in the folders above, when fzf's first window ends before the name: once per folder;
 //! - across both: scored per item, but only for items whose score bound can still make the cut.
+//!
+//! Updates (`events`) apply while queries run: they read the disk without holding the tree and
+//! take it only to change it. Each folder keeps a list of its items, so an event is checked
+//! against its folder's alone. `snapshot` writes the index with the last event applied, and
+//! `Index::watch` (FSEvents, macOS) replays what happened since.
 
+use std::collections::HashMap;
 use std::ffi::OsStr;
 use std::fs;
+use std::hash::{BuildHasherDefault, Hasher};
 use std::io;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU32, Ordering};
-use std::sync::{Condvar, Mutex};
+use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
+use std::sync::{Condvar, Mutex, RwLock, RwLockReadGuard, RwLockWriteGuard};
 use std::thread;
 
 use crate::fuzzy::{self, Atom, Pattern};
 use crate::search::{self, Matches, NAME_BONUS, NOISE};
 
-/// What the index leaves out entirely, with everything under it. Package contents (.app...) and
-/// other volumes are never entered either, but the package or the mount point itself is kept.
-#[derive(Debug, Clone)]
+pub mod events;
+#[cfg(target_os = "macos")]
+mod fsevents;
+mod snapshot;
+
+pub use events::Event;
+#[cfg(target_os = "macos")]
+pub use fsevents::Watcher;
+
+/// What the index leaves out entirely, with everything under it. Package contents (.app...),
+/// other volumes and the data volume seen again from `/` are never entered either, but the
+/// package or the mount point itself is kept.
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Exclusions {
   /// Folders left out by path.
   pub paths: Vec<PathBuf>,
@@ -37,13 +54,8 @@ pub struct Exclusions {
 impl Default for Exclusions {
   fn default() -> Self {
     let home = std::env::var_os("HOME").map(PathBuf::from);
-    let mut paths: Vec<PathBuf> = home.map(|home| home.join("Library")).into_iter().collect();
-    if cfg!(target_os = "macos") {
-      // The data volume again, through the firmlinks that put it under `/`.
-      paths.push("/System/Volumes/Data".into());
-    }
     Self {
-      paths,
+      paths: home.map(|home| home.join("Library")).into_iter().collect(),
       names: NOISE.iter().map(|name| (*name).to_owned()).collect(),
       hidden: true,
     }
@@ -167,6 +179,29 @@ impl Names {
     id
   }
 
+  /// Names `save` wrote: their text and where each ends.
+  fn from_parts(text: String, ends: Vec<u32>) -> Self {
+    let mut names = Self {
+      text,
+      ends,
+      ..Self::default()
+    };
+    names.signatures = (0..names.ends.len() as u32)
+      .map(|id| signature(units(names.get(id))))
+      .collect();
+    let mut slots = vec![EMPTY; (names.ends.len() * 4 / 3 + 1).next_power_of_two().max(1024)];
+    let mask = slots.len() - 1;
+    for id in 0..names.ends.len() as u32 {
+      let mut slot = hash(names.get(id)) as usize & mask;
+      while slots[slot] != EMPTY {
+        slot = (slot + 1) & mask;
+      }
+      slots[slot] = id;
+    }
+    names.slots = slots;
+    names
+  }
+
   fn shrink_to_fit(&mut self) {
     self.text.shrink_to_fit();
     self.ends.shrink_to_fit();
@@ -179,9 +214,13 @@ impl Names {
 }
 
 fn hash(text: &str) -> u64 {
+  hash_bytes(text.as_bytes())
+}
+
+fn hash_bytes(bytes: &[u8]) -> u64 {
   // FxHash over 8-byte words, then murmur3's finalizer to spread it to the low bits.
-  let mut h: u64 = text.len() as u64;
-  let (words, rest) = text.as_bytes().as_chunks::<8>();
+  let mut h: u64 = bytes.len() as u64;
+  let (words, rest) = bytes.as_chunks::<8>();
   for word in words {
     h = (h.rotate_left(5) ^ u64::from_le_bytes(*word)).wrapping_mul(0x51_7c_c1_b7_27_22_0a_95);
   }
@@ -237,38 +276,90 @@ fn advance(text: &str, atom: &[u32], mut p: usize) -> usize {
   p
 }
 
+/// No node: the end of a child list.
+const NONE: u32 = u32::MAX;
+
 /// The nodes and names, what the walk fills.
 #[derive(Default)]
-struct Tree {
+pub(crate) struct Tree {
   nodes: Vec<Node>,
-  /// The node of each folder the walk entered, by dir id; a parent's id is below its children's.
+  /// Per node, the next child of the same folder.
+  next: Vec<u32>,
+  /// The node of each folder the walk entered, by dir id, NO_PARENT once removed; a parent's id
+  /// is below its children's.
   dirs: Vec<u32>,
+  /// Per dir, its first child.
+  first_child: Vec<u32>,
+  /// The dir id of each folder node.
+  dir_ids: HashMap<u32, u32, BuildHasherDefault<IdHasher>>,
   names: Names,
   /// Items, roots and removed ones aside.
   live: usize,
   /// Removed nodes, reused by the next ones.
   free: Vec<u32>,
+  /// Removed nodes that may still be linked in their folder, freed by `settle`.
+  removed: Vec<u32>,
+  /// Folders whose child list may hold removed nodes.
+  unlinked: Vec<u32>,
+  /// Changes with every update, so a query doesn't narrow what an update changed.
+  generation: u64,
+}
+
+/// Node ids are spread enough to hash by a multiplication.
+#[derive(Default)]
+struct IdHasher(u64);
+
+impl Hasher for IdHasher {
+  fn finish(&self) -> u64 {
+    self.0
+  }
+
+  fn write(&mut self, bytes: &[u8]) {
+    for &b in bytes {
+      self.0 = (self.0 << 8 | u64::from(b)).wrapping_mul(0x9e37_79b9_7f4a_7c15);
+    }
+  }
+
+  fn write_u32(&mut self, value: u32) {
+    self.0 = u64::from(value).wrapping_mul(0x9e37_79b9_7f4a_7c15);
+  }
 }
 
 impl Tree {
-  fn push(&mut self, parent: u32, name: &str, kind: Kind) -> u32 {
+  /// Adds an item in folder `parent` (NO_PARENT for a root), and a dir id when it's `Kind::Dir`.
+  fn add(&mut self, parent: u32, name: &str, kind: Kind) -> u32 {
     let node = Node {
       parent,
       name: (self.names.intern(name) << KIND_BITS) | kind as u32,
     };
-    if parent != NO_PARENT {
-      self.live += 1;
-    }
-    match self.free.pop() {
+    let id = match self.free.pop() {
       Some(id) => {
         self.nodes[id as usize] = node;
         id
       }
       None => {
         self.nodes.push(node);
+        self.next.push(NONE);
         self.nodes.len() as u32 - 1
       }
+    };
+    self.next[id as usize] = NONE;
+    if parent != NO_PARENT {
+      self.live += 1;
+      self.next[id as usize] = self.first_child[parent as usize];
+      self.first_child[parent as usize] = id;
     }
+    if kind == Kind::Dir {
+      let dir = self.dirs.len() as u32;
+      self.dirs.push(id);
+      self.first_child.push(NONE);
+      self.dir_ids.insert(id, dir);
+    }
+    id
+  }
+
+  fn dir_id(&self, node: u32) -> Option<u32> {
+    self.dir_ids.get(&node).copied()
   }
 
   fn parent_dir(&self, dir: u32) -> u32 {
@@ -278,14 +369,159 @@ impl Tree {
   fn dir_name(&self, dir: u32) -> &str {
     self.names.get(self.nodes[self.dirs[dir as usize] as usize].name())
   }
+
+  fn is_live_dir(&self, dir: u32) -> bool {
+    self.dirs[dir as usize] != NO_PARENT
+  }
+
+  /// The items in folder `dir`.
+  fn children(&self, dir: u32) -> impl Iterator<Item = u32> + '_ {
+    let first = Some(self.first_child[dir as usize]).filter(|&n| n != NONE);
+    std::iter::successors(first, |&n| Some(self.next[n as usize]).filter(|&n| n != NONE))
+      .filter(|&n| self.nodes[n as usize].kind() != Kind::Gone)
+  }
+
+  /// The item named `name` in folder `dir`.
+  fn child(&self, dir: u32, name: &str) -> Option<u32> {
+    let name = self.names.find(name)?;
+    self.children(dir).find(|&n| self.nodes[n as usize].name() == name)
+  }
+
+  /// Removes an item, and everything under it.
+  fn remove(&mut self, node: u32) {
+    if let Some(dir) = self.dir_id(node) {
+      self.clear(dir);
+      self.dirs[dir as usize] = NO_PARENT;
+      self.dir_ids.remove(&node);
+    }
+    let parent = self.nodes[node as usize].parent;
+    self.kill(node);
+    self.unlinked.push(parent);
+  }
+
+  /// Removes everything in folder `dir`.
+  fn clear(&mut self, dir: u32) {
+    let mut stack = vec![dir];
+    while let Some(d) = stack.pop() {
+      let mut child = std::mem::replace(&mut self.first_child[d as usize], NONE);
+      while child != NONE {
+        let next = self.next[child as usize];
+        if self.nodes[child as usize].kind() != Kind::Gone {
+          if let Some(sub) = self.dir_id(child) {
+            stack.push(sub);
+            self.dirs[sub as usize] = NO_PARENT;
+            self.dir_ids.remove(&child);
+          }
+          self.kill(child);
+        }
+        child = next;
+      }
+    }
+  }
+
+  fn kill(&mut self, node: u32) {
+    let item = &mut self.nodes[node as usize];
+    item.name = (item.name & !((1 << KIND_BITS) - 1)) | Kind::Gone as u32;
+    if item.parent != NO_PARENT {
+      self.live -= 1;
+    }
+    self.removed.push(node);
+  }
+
+  /// Unlinks the removed nodes from their folders, so their slots can be reused.
+  fn settle(&mut self) {
+    let mut unlinked = std::mem::take(&mut self.unlinked);
+    unlinked.sort_unstable();
+    unlinked.dedup();
+    for dir in unlinked {
+      if dir == NO_PARENT || !self.is_live_dir(dir) {
+        continue;
+      }
+      let (mut previous, mut node) = (NONE, self.first_child[dir as usize]);
+      while node != NONE {
+        let next = self.next[node as usize];
+        if self.nodes[node as usize].kind() == Kind::Gone {
+          if previous == NONE {
+            self.first_child[dir as usize] = next;
+          } else {
+            self.next[previous as usize] = next;
+          }
+        } else {
+          previous = node;
+        }
+        node = next;
+      }
+    }
+    self.free.append(&mut self.removed);
+    self.generation += 1;
+  }
+
+  /// Adds what `fragment`, a walk of one folder, found to folder `dir` of this tree.
+  fn graft(&mut self, dir: u32, fragment: &Tree) {
+    let mut ids = vec![NONE; fragment.dirs.len()];
+    ids[0] = dir;
+    for (from, &node) in fragment.dirs.iter().enumerate().skip(1) {
+      let item = fragment.nodes[node as usize];
+      self.add(ids[item.parent as usize], fragment.names.get(item.name()), Kind::Dir);
+      ids[from] = self.dirs.len() as u32 - 1;
+    }
+    for item in &fragment.nodes {
+      if item.parent != NO_PARENT && item.kind() != Kind::Dir && item.kind() != Kind::Gone {
+        self.add(ids[item.parent as usize], fragment.names.get(item.name()), item.kind());
+      }
+    }
+  }
+
+  fn shrink_to_fit(&mut self) {
+    self.nodes.shrink_to_fit();
+    self.next.shrink_to_fit();
+    self.dirs.shrink_to_fit();
+    self.first_child.shrink_to_fit();
+    self.names.shrink_to_fit();
+  }
+
+  /// The dir id of an indexed folder.
+  fn dir_at(&self, roots: &[Root], folder: &Path) -> Option<u32> {
+    let (mut dir, relative) = roots
+      .iter()
+      .filter_map(|root| {
+        Some((
+          root.path.as_os_str().len(),
+          root.dir,
+          folder.strip_prefix(&root.path).ok()?,
+        ))
+      })
+      .max_by_key(|found| found.0)
+      .map(|(_, dir, relative)| (dir, relative))?;
+    for component in relative {
+      dir = self.dir_id(self.child(dir, &component.to_string_lossy())?)?;
+    }
+    Some(dir)
+  }
 }
 
-/// Everything under some folders, minus the exclusions.
+/// One indexed folder.
+pub(crate) struct Root {
+  path: PathBuf,
+  dir: u32,
+  /// Folders on other volumes are found but not entered.
+  device: Option<u64>,
+}
+
+/// Everything under some folders, minus the exclusions. Queries run while updates apply.
 pub struct Index {
-  roots: Vec<(PathBuf, u32)>,
-  tree: Tree,
+  roots: Vec<Root>,
   exclusions: Exclusions,
+  tree: RwLock<Tree>,
+  /// Held by an update waiting for `tree`, so that back-to-back queries don't starve it.
+  gate: Mutex<()>,
   state: Mutex<State>,
+  /// One update at a time: it reads the disk without holding `tree`.
+  writer: Mutex<()>,
+  /// The last file system event applied.
+  last_event_id: AtomicU64,
+  /// What tells the events' history of the roots' volume apart from another one.
+  volume: Mutex<[u8; 16]>,
 }
 
 /// What a query leaves to the next: its matches, and its buffers so typing allocates nothing.
@@ -303,6 +539,7 @@ struct State {
 struct Narrowing {
   query: String,
   scope: Option<u32>,
+  generation: u64,
   hits: Vec<Vec<u32>>,
 }
 
@@ -324,60 +561,107 @@ impl HeapSize {
   }
 }
 
+/// Walks `roots` into a new tree: their dir ids are their positions.
+fn walk_roots(roots: &[PathBuf], exclusions: &Exclusions) -> io::Result<(Tree, Vec<Root>)> {
+  let mut tree = Tree::default();
+  let mut jobs = Vec::new();
+  let mut indexed = Vec::new();
+  for root in roots {
+    let metadata = fs::metadata(root)?;
+    if !metadata.is_dir() {
+      return Err(io::Error::new(io::ErrorKind::NotADirectory, "not a folder"));
+    }
+    tree.add(NO_PARENT, &root.to_string_lossy(), Kind::Dir);
+    let dir = tree.dirs.len() as u32 - 1;
+    let device = search::device(&metadata);
+    indexed.push(Root {
+      path: root.clone(),
+      dir,
+      device,
+    });
+    jobs.push(Job {
+      dir: root.clone(),
+      id: dir,
+      device,
+    });
+  }
+  walk(&mut tree, jobs, exclusions);
+  Ok((tree, indexed))
+}
+
 impl Index {
   /// Walks `roots` in parallel and indexes what they hold.
   pub fn build(roots: &[PathBuf], exclusions: Exclusions) -> io::Result<Self> {
-    let mut tree = Tree::default();
-    let mut jobs = Vec::new();
-    let mut indexed = Vec::new();
-    for root in roots {
-      let metadata = fs::metadata(root)?;
-      if !metadata.is_dir() {
-        return Err(io::Error::new(io::ErrorKind::NotADirectory, "not a folder"));
-      }
-      let node = tree.push(NO_PARENT, &root.to_string_lossy(), Kind::Dir);
-      let id = tree.dirs.len() as u32;
-      tree.dirs.push(node);
-      indexed.push((root.clone(), id));
-      jobs.push(Job {
-        dir: root.clone(),
-        id,
-        device: search::device(&metadata),
-      });
-    }
-    walk(&mut tree, jobs, &exclusions);
-    Ok(Self {
-      roots: indexed,
-      tree,
+    // Before the walk: replaying the events from there catches what changes during it.
+    let event_id = events::current_event_id();
+    let (tree, roots) = walk_roots(roots, &exclusions)?;
+    let volume = events::volume(&roots_device(&roots));
+    Ok(Self::with(roots, exclusions, tree, event_id, volume))
+  }
+
+  fn with(roots: Vec<Root>, exclusions: Exclusions, tree: Tree, event_id: u64, volume: [u8; 16]) -> Self {
+    Self {
+      roots,
       exclusions,
+      tree: RwLock::new(tree),
+      gate: Mutex::new(()),
       state: Mutex::default(),
-    })
+      writer: Mutex::new(()),
+      last_event_id: AtomicU64::new(event_id),
+      volume: Mutex::new(volume),
+    }
+  }
+
+  fn read(&self) -> RwLockReadGuard<'_, Tree> {
+    drop(self.gate.lock().unwrap_or_else(|e| e.into_inner()));
+    self.tree.read().unwrap_or_else(|e| e.into_inner())
+  }
+
+  fn write(&self) -> RwLockWriteGuard<'_, Tree> {
+    let _gate = self.gate.lock().unwrap_or_else(|e| e.into_inner());
+    self.tree.write().unwrap_or_else(|e| e.into_inner())
+  }
+
+  /// The indexed folders.
+  pub fn roots(&self) -> Vec<PathBuf> {
+    self.roots.iter().map(|r| r.path.clone()).collect()
+  }
+
+  pub fn exclusions(&self) -> &Exclusions {
+    &self.exclusions
+  }
+
+  /// The id of the last file system event the index reflects.
+  pub fn last_event_id(&self) -> u64 {
+    self.last_event_id.load(Ordering::Acquire)
   }
 
   /// How many items it holds.
   pub fn len(&self) -> usize {
-    self.tree.live
+    self.read().live
   }
 
   pub fn is_empty(&self) -> bool {
-    self.tree.live == 0
+    self.len() == 0
   }
 
   pub fn heap_size(&self) -> HeapSize {
+    let tree = self.read();
     HeapSize {
-      nodes: self.tree.nodes.capacity() * std::mem::size_of::<Node>()
-        + self.tree.free.capacity() * 4
-        + self.roots.iter().map(|(p, _)| p.capacity() + 32).sum::<usize>(),
-      dirs: self.tree.dirs.capacity() * 4,
-      names: self.tree.names.heap_size(),
+      nodes: (tree.nodes.capacity() * std::mem::size_of::<Node>())
+        + (tree.next.capacity() + tree.free.capacity() + tree.removed.capacity()) * 4
+        + self.roots.iter().map(|r| r.path.capacity() + 48).sum::<usize>(),
+      // hashbrown: about 8 buckets per 7 entries, a control byte each.
+      dirs: (tree.dirs.capacity() + tree.first_child.capacity()) * 4 + tree.dir_ids.capacity() * 8 / 7 * 9,
+      names: tree.names.heap_size(),
       queries: {
         let state = self.state.lock().unwrap_or_else(|e| e.into_inner());
         let lists = state.last.iter().flat_map(|l| &l.hits).chain(&state.spare);
         lists.map(|l| l.capacity() * 4).sum::<usize>()
           + (state.folders.capacity() + state.folder_scores.capacity() + state.name_scores.capacity()) * 4
       },
-      unique_names: self.tree.names.ends.len(),
-      folders: self.tree.dirs.len(),
+      unique_names: tree.names.ends.len(),
+      folders: tree.dirs.len(),
     }
   }
 
@@ -388,101 +672,27 @@ impl Index {
 
   /// The `limit` best matches for `query` under `folder`, ranked like a search started there.
   pub fn matches_in(&self, folder: &Path, query: &str, limit: usize) -> Matches {
-    match self.dir_at(folder) {
-      Some(dir) => self.search(query, limit, Some(dir)),
-      None => Matches {
-        paths: Vec::new(),
-        total: 0,
-      },
-    }
+    self.search(query, limit, Some(folder))
   }
 
-  /// Reads `folder` again, with everything under it: what changed there since is up to date.
-  pub fn rescan(&mut self, folder: &Path) -> io::Result<()> {
-    let dir = self
-      .dir_at(folder)
-      .ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, "not indexed"))?;
-    let tree = &mut self.tree;
-    let mut under = vec![false; tree.dirs.len()];
-    under[dir as usize] = true;
-    for other in dir as usize + 1..tree.dirs.len() {
-      let parent = if tree.dirs[other] == NO_PARENT {
-        NO_PARENT
-      } else {
-        tree.parent_dir(other as u32)
-      };
-      under[other] = parent != NO_PARENT && under[parent as usize];
-    }
-    for (id, node) in tree.nodes.iter_mut().enumerate() {
-      if node.parent != NO_PARENT && node.kind() != Kind::Gone && under[node.parent as usize] {
-        node.name = (node.name & !((1 << KIND_BITS) - 1)) | Kind::Gone as u32;
-        tree.live -= 1;
-        tree.free.push(id as u32);
-      }
-    }
-    for (other, node) in tree.dirs.iter_mut().enumerate().skip(dir as usize + 1) {
-      if under[other] {
-        *node = NO_PARENT;
-      }
-    }
-    // Reused slots must keep children after their parents, which only fresh ids do for dirs:
-    // dir ids are never reused, node slots are.
-    let device = search::device(&fs::metadata(folder)?);
-    walk(
-      tree,
-      vec![Job {
-        dir: folder.to_path_buf(),
-        id: dir,
-        device,
-      }],
-      &self.exclusions,
-    );
-    self.state.get_mut().unwrap_or_else(|e| e.into_inner()).last = None;
-    Ok(())
-  }
-
-  /// The dir id of an indexed folder.
-  fn dir_at(&self, folder: &Path) -> Option<u32> {
-    let (root_dir, relative) = self
-      .roots
-      .iter()
-      .filter_map(|(root, id)| Some((root.as_os_str().len(), *id, folder.strip_prefix(root).ok()?)))
-      .max_by_key(|found| found.0)
-      .map(|(_, id, relative)| (id, relative))?;
-    let names: Vec<u32> = relative
-      .iter()
-      .map(|c| self.tree.names.find(&c.to_string_lossy()))
-      .collect::<Option<_>>()?;
-    let Some(&last) = names.last() else {
-      return Some(root_dir);
+  fn search(&self, query: &str, limit: usize, folder: Option<&Path>) -> Matches {
+    let none = Matches {
+      paths: Vec::new(),
+      total: 0,
     };
-    let tree = &self.tree;
-    let is_it = |node: &Node| {
-      if node.kind() != Kind::Dir || node.name() != last {
-        return false;
-      }
-      let mut parent = node.parent;
-      for &name in names.iter().rev().skip(1) {
-        if parent == NO_PARENT || tree.nodes[tree.dirs[parent as usize] as usize].name() != name {
-          return false;
-        }
-        parent = tree.parent_dir(parent);
-      }
-      parent == root_dir
-    };
-    let node = tree.nodes.iter().position(is_it)? as u32;
-    tree.dirs.iter().position(|&n| n == node).map(|d| d as u32)
-  }
-
-  fn search(&self, query: &str, limit: usize, scope: Option<u32>) -> Matches {
     let pattern = Pattern::new(query);
     if pattern.is_empty() {
-      return Matches {
-        paths: Vec::new(),
-        total: 0,
-      };
+      return none;
     }
     let mut state = self.state.lock().unwrap_or_else(|e| e.into_inner());
+    let tree = self.read();
+    let scope = match folder {
+      Some(folder) => match tree.dir_at(&self.roots, folder) {
+        Some(dir) => Some(dir),
+        None => return none,
+      },
+      None => None,
+    };
     let State {
       last,
       spare,
@@ -491,7 +701,11 @@ impl Index {
       name_scores,
     } = &mut *state;
     let previous = match last.take() {
-      Some(previous) if previous.scope == scope && query.starts_with(&previous.query) => Some(previous.hits),
+      Some(previous)
+        if previous.scope == scope && previous.generation == tree.generation && query.starts_with(&previous.query) =>
+      {
+        Some(previous.hits)
+      }
       Some(previous) => {
         spare.extend(previous.hits);
         None
@@ -499,13 +713,13 @@ impl Index {
       None => None,
     };
     let n = pattern.atoms().len();
-    reset(folders, self.tree.dirs.len() * n);
-    reset(folder_scores, self.tree.dirs.len() * n);
-    reset(name_scores, self.tree.names.ends.len() * n);
-    let q = Query::new(self, &pattern, scope, folders, folder_scores, name_scores);
+    reset(folders, tree.dirs.len() * n);
+    reset(folder_scores, tree.dirs.len() * n);
+    reset(name_scores, tree.names.ends.len() * n);
+    let q = Query::new(&tree, &self.roots, &pattern, scope, folders, folder_scores, name_scores);
     let count = previous
       .as_ref()
-      .map_or(self.tree.nodes.len(), |p| p.iter().map(Vec::len).sum());
+      .map_or(tree.nodes.len(), |p| p.iter().map(Vec::len).sum());
     let threads = thread::available_parallelism().map_or(4, |n| n.get());
     let chunk = count.div_ceil(threads).max(4096);
     let work: Vec<Work> = match &previous {
@@ -551,6 +765,7 @@ impl Index {
     *last = Some(Narrowing {
       query: query.to_owned(),
       scope,
+      generation: tree.generation,
       hits,
     });
     Matches {
@@ -558,6 +773,10 @@ impl Index {
       total,
     }
   }
+}
+
+fn roots_device(roots: &[Root]) -> Option<u64> {
+  roots.first().and_then(|r| r.device)
 }
 
 /// Zeroes the first `len` slots of `cache`, grown if it's too short.
@@ -595,7 +814,8 @@ const MATCHED: u32 = NAMED - 1;
 /// One query's work, shared by its threads: what is known per folder and per name fills in as
 /// the items that need it are checked.
 struct Query<'a> {
-  index: &'a Index,
+  tree: &'a Tree,
+  roots: &'a [Root],
   pattern: &'a Pattern,
   atoms: &'a [Atom],
   scope: Option<u32>,
@@ -631,7 +851,8 @@ fn zeroed(len: usize) -> Vec<AtomicU32> {
 
 impl<'a> Query<'a> {
   fn new(
-    index: &'a Index,
+    tree: &'a Tree,
+    roots: &'a [Root],
     pattern: &'a Pattern,
     scope: Option<u32>,
     folders: &'a [AtomicU32],
@@ -640,7 +861,8 @@ impl<'a> Query<'a> {
   ) -> Self {
     let atoms = pattern.atoms();
     Self {
-      index,
+      tree,
+      roots,
       pattern,
       atoms,
       scope,
@@ -662,13 +884,13 @@ impl<'a> Query<'a> {
   fn is_base(&self, dir: u32) -> bool {
     match self.scope {
       Some(scope) => dir == scope,
-      None => self.index.tree.parent_dir(dir) == NO_PARENT,
+      None => self.tree.parent_dir(dir) == NO_PARENT,
     }
   }
 
   /// Fills `folders` for `dir` and the folders above it that lack it.
   fn folder(&self, dir: u32, chain: &mut Vec<u32>) {
-    let tree = &self.index.tree;
+    let tree = &self.tree;
     let n = self.atoms.len();
     let store = |dir: u32, state: &dyn Fn(usize) -> u32| {
       // Atom 0 last: a thread that sees it computed sees the others.
@@ -722,7 +944,7 @@ impl<'a> Query<'a> {
     if known != UNKNOWN {
       return decode(known);
     }
-    let names = &self.index.tree.names;
+    let names = &self.tree.names;
     let required = self.signatures[a][0];
     let score = if names.signatures[name as usize] & required == required {
       search::name_score(names.get(name), &self.atoms[a])
@@ -751,7 +973,7 @@ impl<'a> Query<'a> {
 
   /// Appends the path of `dir` from the base, and returns the base.
   fn folder_path(&self, dir: u32, path: &mut String) -> u32 {
-    let tree = &self.index.tree;
+    let tree = &self.tree;
     let mut chain = Vec::new();
     let mut dir = dir;
     while !self.is_base(dir) {
@@ -769,7 +991,7 @@ impl<'a> Query<'a> {
 
   /// Writes the item's path from the base, and returns where its name starts and the base.
   fn path(&self, node: u32, path: &mut String) -> (usize, u32) {
-    let tree = &self.index.tree;
+    let tree = &self.tree;
     let node = tree.nodes[node as usize];
     path.clear();
     let base = self.folder_path(node.parent, path);
@@ -784,8 +1006,8 @@ impl<'a> Query<'a> {
   /// Checks `work`'s items: the matches go to `hits`, the `k` best are returned, unordered,
   /// with ties and a few more.
   fn scan(&self, work: &Work, hits: &mut Vec<u32>, k: usize) -> Vec<(u64, u32)> {
-    let names = &self.index.tree.names;
-    let nodes = &self.index.tree.nodes;
+    let names = &self.tree.names;
+    let nodes = &self.tree.nodes;
     let (mut chain, mut path) = (Vec::new(), String::new());
     let mut best: Vec<(u64, u32)> = Vec::new();
     // Below it, k items already rank higher.
@@ -824,7 +1046,7 @@ impl<'a> Query<'a> {
 
   /// Whether the item matches, and its score or a bound above it.
   fn eval(&self, node: u32, chain: &mut Vec<u32>) -> Option<(i32, bool)> {
-    let tree = &self.index.tree;
+    let tree = &self.tree;
     let item = tree.nodes[node as usize];
     if item.parent == NO_PARENT || item.kind() == Kind::Gone {
       return None;
@@ -903,7 +1125,7 @@ impl<'a> Query<'a> {
       .map(|(key, _, node)| {
         let mut path = String::new();
         let (_, base) = self.path(node, &mut path);
-        let root = self.index.roots.iter().position(|r| r.1 == base).unwrap_or(0);
+        let root = self.roots.iter().position(|r| r.dir == base).unwrap_or(0);
         (key, path, root)
       })
       .collect();
@@ -920,14 +1142,14 @@ impl<'a> Query<'a> {
       .into_iter()
       .map(|(_, path, root)| match &base {
         Some(base) => base.join(path),
-        None => self.index.roots[root].0.join(path),
+        None => self.roots[root].path.join(path),
       })
       .collect()
   }
 
   /// The length in bytes of the item's path from the base.
   fn path_len(&self, node: u32) -> usize {
-    let tree = &self.index.tree;
+    let tree = &self.tree;
     let node = tree.nodes[node as usize];
     let mut len = tree.names.get(node.name()).len();
     let mut dir = node.parent;
@@ -940,7 +1162,7 @@ impl<'a> Query<'a> {
 
   /// The absolute path of an indexed folder.
   fn base_path(&self, dir: u32) -> PathBuf {
-    let tree = &self.index.tree;
+    let tree = &self.tree;
     let mut chain = Vec::new();
     let mut d = dir;
     while tree.parent_dir(d) != NO_PARENT {
@@ -948,11 +1170,10 @@ impl<'a> Query<'a> {
       d = tree.parent_dir(d);
     }
     let root = self
-      .index
       .roots
       .iter()
-      .find(|r| r.1 == d)
-      .map(|r| r.0.clone())
+      .find(|r| r.dir == d)
+      .map(|r| r.path.clone())
       .unwrap_or_default();
     chain.iter().rev().fold(root, |path, name| path.join(name))
   }
@@ -1007,10 +1228,9 @@ fn walk(tree: &mut Tree, jobs: Vec<Job>, exclusions: &Exclusions) {
           {
             let mut tree = shared.lock().unwrap_or_else(|e| e.into_inner());
             for (name, kind) in entries {
-              let node = tree.push(job.id, &name, kind);
+              tree.add(job.id, &name, kind);
               if kind == Kind::Dir {
-                let id = tree.dirs.len() as u32;
-                tree.dirs.push(node);
+                let id = tree.dirs.len() as u32 - 1;
                 found.push(Job {
                   dir: job.dir.join(&name),
                   id,
@@ -1028,9 +1248,7 @@ fn walk(tree: &mut Tree, jobs: Vec<Job>, exclusions: &Exclusions) {
     }
   });
   *tree = shared.into_inner().unwrap_or_else(|e| e.into_inner());
-  tree.nodes.shrink_to_fit();
-  tree.dirs.shrink_to_fit();
-  tree.names.shrink_to_fit();
+  tree.shrink_to_fit();
 }
 
 fn list(job: &Job, exclusions: &Exclusions) -> Vec<(String, Kind)> {
@@ -1046,7 +1264,10 @@ fn list(job: &Job, exclusions: &Exclusions) -> Vec<(String, Kind)> {
       }
       let file_type = entry.file_type().ok();
       let kind = if file_type.is_some_and(|t| t.is_dir()) {
-        if !search::is_package(&name) && search::same_device_as(&entry, job.device) {
+        if !search::is_package(&name)
+          && search::same_device_as(&entry, job.device)
+          && !search::is_data_volume(&job.dir, &name)
+        {
           Kind::Dir
         } else {
           Kind::Folder
@@ -1063,6 +1284,7 @@ fn list(job: &Job, exclusions: &Exclusions) -> Vec<(String, Kind)> {
 
 #[cfg(test)]
 mod tests {
+  use super::events::flags;
   use super::*;
   use crate::search::{Options, Search};
 
@@ -1310,7 +1532,7 @@ mod tests {
   #[test]
   fn rescan_brings_a_folder_up_to_date() {
     let dir = tree(TREE);
-    let mut index = index(dir.path());
+    let index = index(dir.path());
     index.matches("store", 10);
     fs::remove_dir_all(dir.path().join("furet")).unwrap();
     fs::create_dir_all(dir.path().join("kinora/src/store")).unwrap();
@@ -1327,6 +1549,268 @@ mod tests {
     let search = self::search(dir.path());
     assert_eq!(index.len(), search.progress().found);
     assert_eq!(index.matches("src", 10), search.matches("src", 10));
-    assert!(index.rescan(&dir.path().join("kinora/src")).is_err());
+    assert!(index.rescan(&dir.path().join("kinora/src")).is_ok());
+    assert!(index.rescan(&dir.path().join("Projects/web/node_modules")).is_err());
+    assert!(index.rescan(Path::new("/nowhere")).is_err());
+  }
+
+  /// Whether the index holds what a search finds now, ranked the same.
+  fn same_as_search(index: &Index, root: &Path) -> Result<(), String> {
+    let search = search(root);
+    if index.len() != search.progress().found {
+      return Err(format!(
+        "{} items, the search finds {}",
+        index.len(),
+        search.progress().found
+      ));
+    }
+    for query in QUERIES
+      .iter()
+      .chain(&["new", "shop", "source", "notes", "late", "burst", "f1"])
+    {
+      let (indexed, found) = (index.matches(query, 0), search.matches(query, 0));
+      if indexed != found {
+        return Err(format!(
+          "{query}: {:?} != {:?}",
+          relative(root, &indexed),
+          relative(root, &found)
+        ));
+      }
+    }
+    Ok(())
+  }
+
+  fn events(root: &Path, paths: &[&str]) -> Vec<Event> {
+    paths.iter().map(|p| Event::new(root.join(p), 0)).collect()
+  }
+
+  #[test]
+  fn applies_what_events_name() {
+    let dir = tree(TREE);
+    let root = dir.path();
+    let index = index(root);
+    fs::write(root.join("kinora/new-store.ts"), "").unwrap();
+    fs::create_dir_all(root.join("fresh/deep/a")).unwrap();
+    fs::write(root.join("fresh/deep/a/notes.md"), "").unwrap();
+    fs::remove_file(root.join("other/README.md")).unwrap();
+    fs::remove_dir_all(root.join("furet")).unwrap();
+    fs::rename(root.join("src/store.rs"), root.join("src/shop.rs")).unwrap();
+    fs::rename(root.join("kinora/src"), root.join("kinora/source")).unwrap();
+    fs::rename(
+      root.join("demo/failure-stories.mjs"),
+      root.join("store/failure-stories.mjs"),
+    )
+    .unwrap();
+    fs::remove_dir(root.join("empty")).unwrap();
+    fs::write(root.join("empty"), "").unwrap();
+    fs::create_dir_all(root.join("Projects/web/node_modules/x")).unwrap();
+    fs::write(root.join("Projects/web/node_modules/x/new.md"), "").unwrap();
+    fs::create_dir_all(root.join("late/a")).unwrap();
+    fs::write(root.join("late/a/b.txt"), "").unwrap();
+    let batch = events(
+      root,
+      &[
+        "fresh/deep/a/notes.md",
+        "kinora/new-store.ts",
+        "fresh",
+        "fresh/deep",
+        "fresh/deep/a",
+        "other/README.md",
+        "furet/src/store.rs",
+        "furet",
+        "src/store.rs",
+        "src/shop.rs",
+        "kinora/src",
+        "kinora/source",
+        "kinora/source/index.ts",
+        "demo/failure-stories.mjs",
+        "store/failure-stories.mjs",
+        "empty",
+        "Projects/web/node_modules/x/new.md",
+        "Projects/.git/config",
+        // Its folders have no events of their own.
+        "late/a/b.txt",
+        "../elsewhere.txt",
+      ],
+    );
+    index.apply(&batch);
+    same_as_search(&index, root).unwrap();
+    // Events already applied change nothing.
+    index.apply(&batch);
+    same_as_search(&index, root).unwrap();
+  }
+
+  #[test]
+  fn applies_bursts_in_one_folder() {
+    let dir = tree(TREE);
+    let root = dir.path();
+    let index = index(root);
+    fs::create_dir(root.join("burst")).unwrap();
+    let names: Vec<String> = (0..3000).map(|i| format!("burst/f{i}.txt")).collect();
+    for name in &names {
+      fs::write(root.join(name), "").unwrap();
+    }
+    let created: Vec<&str> = std::iter::once("burst")
+      .chain(names.iter().map(String::as_str))
+      .collect();
+    for batch in events(root, &created).chunks(500) {
+      index.apply(batch);
+    }
+    same_as_search(&index, root).unwrap();
+    for name in names.iter().step_by(2) {
+      fs::remove_file(root.join(name)).unwrap();
+    }
+    index.apply(&events(root, &names.iter().map(String::as_str).collect::<Vec<_>>()));
+    same_as_search(&index, root).unwrap();
+    assert_eq!(index.matches("burst f", 0).total, 1500);
+  }
+
+  #[test]
+  fn rescans_what_events_lost() {
+    let dir = tree(TREE);
+    let root = dir.path();
+    let index = index(root);
+    fs::create_dir_all(root.join("kinora/src/lib")).unwrap();
+    fs::write(root.join("kinora/src/lib/shop.rs"), "").unwrap();
+    fs::remove_file(root.join("kinora/README.md")).unwrap();
+    index.apply(&[Event::new(root.join("kinora"), flags::MUST_SCAN_SUB_DIRS)]);
+    same_as_search(&index, root).unwrap();
+    fs::write(root.join("Projects/notes.txt"), "").unwrap();
+    fs::remove_dir_all(root.join("Projects/App")).unwrap();
+    index.apply(&[Event::new(root.join("Projects/notes.txt"), flags::KERNEL_DROPPED)]);
+    same_as_search(&index, root).unwrap();
+
+    // A root removed, then made again.
+    let inner = root.join("Documents");
+    let documents = Index::build(std::slice::from_ref(&inner), exclusions(root)).unwrap();
+    assert_eq!(documents.len(), 2);
+    fs::remove_dir_all(&inner).unwrap();
+    documents.apply(&[Event::new(&inner, flags::ROOT_CHANGED)]);
+    assert_eq!(documents.len(), 0);
+    fs::create_dir(&inner).unwrap();
+    fs::write(inner.join("notes.md"), "").unwrap();
+    documents.apply(&[Event::new(root, flags::ROOT_CHANGED)]);
+    assert_eq!(documents.matches("notes", 10).paths, [inner.join("notes.md")]);
+  }
+
+  #[test]
+  fn snapshots_round_trip() {
+    let dir = tree(TREE);
+    let root = dir.path();
+    let index = index(root);
+    // Removed folders and names no item uses any more are left out.
+    fs::remove_dir_all(root.join("Projects")).unwrap();
+    index.apply(&events(root, &["Projects"]));
+    let file = root.join("Library/index.bin");
+    fs::create_dir_all(file.parent().unwrap()).unwrap();
+    let size = index.save(&file).unwrap();
+    assert_eq!(fs::metadata(&file).unwrap().len(), size);
+    let loaded = Index::load(&file).unwrap();
+    assert_eq!(loaded.roots(), index.roots());
+    assert_eq!(loaded.exclusions(), index.exclusions());
+    assert_eq!(loaded.last_event_id(), index.last_event_id());
+    assert!(loaded.heap_size().unique_names < index.heap_size().unique_names);
+    assert!(loaded.heap_size().folders < index.heap_size().folders);
+    same_as_search(&loaded, root).unwrap();
+    // It keeps following changes.
+    fs::write(root.join("kinora/new.md"), "").unwrap();
+    loaded.apply(&events(root, &["kinora/new.md"]));
+    same_as_search(&loaded, root).unwrap();
+
+    let mut bytes = fs::read(&file).unwrap();
+    let middle = bytes.len() / 2;
+    bytes[middle] ^= 1;
+    fs::write(&file, &bytes).unwrap();
+    assert_eq!(
+      Index::load(&file).err().map(|e| e.kind()),
+      Some(io::ErrorKind::InvalidData)
+    );
+    fs::write(&file, b"not an index").unwrap();
+    assert!(Index::load(&file).is_err());
+  }
+
+  #[test]
+  fn queries_run_while_updates_apply() {
+    let dir = tree(TREE);
+    let root = dir.path().to_path_buf();
+    let index = std::sync::Arc::new(index(&root));
+    let writer = {
+      let (index, root) = (index.clone(), root.clone());
+      thread::spawn(move || {
+        for i in 0..100 {
+          let path = root.join(format!("kinora/churn{}", i % 7));
+          if i % 2 == 0 {
+            fs::create_dir_all(path.join("inner")).unwrap();
+            fs::write(path.join("inner/readme.md"), "").unwrap();
+          } else {
+            let _ = fs::remove_dir_all(&path);
+          }
+          index.apply(&[Event::new(&path, 0)]);
+        }
+      })
+    };
+    while !writer.is_finished() {
+      for query in ["r", "re", "readme", "kinora readme"] {
+        let found = index.matches(query, 20);
+        assert!(found.paths.len() <= found.total);
+      }
+    }
+    writer.join().unwrap();
+    same_as_search(&index, &root).unwrap();
+  }
+
+  #[cfg(target_os = "macos")]
+  fn converges(index: &Index, root: &Path) -> Result<(), String> {
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(15);
+    loop {
+      match same_as_search(index, root) {
+        Err(e) if std::time::Instant::now() < deadline => {
+          let _ = e;
+          thread::sleep(std::time::Duration::from_millis(100));
+        }
+        result => return result,
+      }
+    }
+  }
+
+  #[cfg(target_os = "macos")]
+  #[test]
+  fn follows_fsevents() {
+    let dir = tree(TREE);
+    // FSEvents reports real paths: /private/var, not /var.
+    let root = dir.path().canonicalize().unwrap();
+    let index = std::sync::Arc::new(Index::build(std::slice::from_ref(&root), exclusions(&root)).unwrap());
+    let watcher = index.watch().unwrap();
+    assert!(watcher.wait_caught_up(std::time::Duration::from_secs(15)));
+    fs::write(root.join("kinora/new-store.ts"), "").unwrap();
+    fs::create_dir_all(root.join("fresh/deep")).unwrap();
+    fs::write(root.join("fresh/deep/notes.md"), "").unwrap();
+    fs::rename(root.join("kinora/src"), root.join("kinora/source")).unwrap();
+    fs::rename(root.join("src/store.rs"), root.join("store/shop.rs")).unwrap();
+    fs::remove_dir_all(root.join("furet")).unwrap();
+    converges(&index, &root).unwrap();
+    assert!(index.last_event_id() > 0);
+  }
+
+  #[cfg(target_os = "macos")]
+  #[test]
+  fn catches_up_on_what_changed_while_not_watching() {
+    let dir = tree(TREE);
+    let root = dir.path().canonicalize().unwrap();
+    let file = root.join("Library/index.bin");
+    fs::create_dir_all(file.parent().unwrap()).unwrap();
+    Index::build(std::slice::from_ref(&root), exclusions(&root))
+      .unwrap()
+      .save(&file)
+      .unwrap();
+    fs::write(root.join("kinora/new-store.ts"), "").unwrap();
+    fs::rename(root.join("kinora/src"), root.join("kinora/source")).unwrap();
+    fs::remove_dir_all(root.join("furet")).unwrap();
+    fs::create_dir_all(root.join("late/a")).unwrap();
+    fs::write(root.join("late/a/b.txt"), "").unwrap();
+    let index = std::sync::Arc::new(Index::load(&file).unwrap());
+    let watcher = index.watch().unwrap();
+    assert!(watcher.wait_caught_up(std::time::Duration::from_secs(15)));
+    converges(&index, &root).unwrap();
   }
 }
