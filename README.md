@@ -36,6 +36,7 @@ Spotlight searches the whole Mac. Huroo searches the folder in front of you and 
 ## What Huroo does
 
 - **Search where you are**: names that match come before paths that do, and results update as you type.
+- **Quick Open from any app**: press ⇧⌘Space wherever you are and type to find a file anywhere in your home folder, from an index Huroo keeps up to date. Return opens it, ⌘Return shows it in Huroo.
 - **One sort per folder**: Downloads by date added out of the box, so what you just downloaded comes first, projects by name, remembered for good, with a default for the folders you never sorted.
 - **Folders open in the list**: the arrow next to a folder shows what it holds without leaving the one you are in.
 - **Go to Folder learns where you go**: ⌘P (or ⇧⌘G, as in Finder), type part of a name, the folders you open most come first.
