@@ -42,6 +42,14 @@ Spotlight searches the whole Mac. Huroo searches the folder in front of you and 
 - **Go to Folder learns where you go**: ⌘P (or ⇧⌘G, as in Finder), type part of a name, the folders you open most come first.
 - **What you expect from your Mac**: tabs, Quick Look and a preview of the selection at the side, Get Info, drag and drop, Compress, Share, Eject, and undo for file operations.
 
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset=".github/assets/readme-quick-open-dark.png">
+    <source media="(prefers-color-scheme: light)" srcset=".github/assets/readme-quick-open-light.png">
+    <img alt="Quick Open with acme inv 26 typed: the 2026 invoices of the Acme Studio folder, matching letters in blue, and the keys to open, show in Huroo, Quick Look and copy the path" src=".github/assets/readme-quick-open-light.png" width="700">
+  </picture>
+</p>
+
 **Huroo Pro** adds folder sizes in the list, two panes side by side, batch rename and search inside files.
 
 ## Download
