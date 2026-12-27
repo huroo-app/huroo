@@ -139,15 +139,26 @@ pub(crate) struct Shared {
 pub struct Search {
   root: PathBuf,
   shared: Arc<Shared>,
-  last: Mutex<Option<Narrowing>>,
+  scratch: Mutex<Scratch>,
 }
 
 /// The last query's matches. Typing more only removes matches, so the next query, when it
 /// extends this one, only checks these and what the walk found since.
+#[derive(Default)]
 struct Narrowing {
   query: String,
   found: usize,
   hits: Vec<u32>,
+}
+
+/// What a query needs, kept between keystrokes: freed and allocated again on every keystroke by
+/// each thread, these buffers grew the memory by gigabytes on large searches.
+#[derive(Default)]
+struct Scratch {
+  last: Option<Narrowing>,
+  indices: Vec<u32>,
+  parts: Vec<Vec<(u32, u8, i32)>>,
+  hits: Vec<(u32, u8, i32)>,
 }
 
 impl Search {
@@ -181,7 +192,7 @@ impl Search {
     Ok(Self {
       root: root.to_path_buf(),
       shared,
-      last: Mutex::new(None),
+      scratch: Mutex::default(),
     })
   }
 
@@ -225,42 +236,54 @@ impl Search {
       };
     }
     let found = read(&self.shared.found);
-    let mut last = self.last.lock().unwrap_or_else(|e| e.into_inner());
-    let indices: Vec<u32> = match last.take() {
+    let mut scratch = self.scratch.lock().unwrap_or_else(|e| e.into_inner());
+    let Scratch {
+      last,
+      indices,
+      parts,
+      hits,
+    } = &mut *scratch;
+    indices.clear();
+    let mut narrowing = match last.take() {
       Some(previous) if query.starts_with(&previous.query) => {
-        let mut indices = previous.hits;
+        indices.extend_from_slice(&previous.hits);
         indices.extend(previous.found as u32..found.len() as u32);
-        indices
+        previous
       }
-      _ => (0..found.len() as u32).collect(),
+      previous => {
+        indices.extend(0..found.len() as u32);
+        previous.unwrap_or_default()
+      }
     };
     let threads = thread::available_parallelism().map_or(4, |n| n.get());
     let chunk = indices.len().div_ceil(threads).max(4096);
-    let mut hits: Vec<(u32, u8, i32)> = thread::scope(|scope| {
-      let workers: Vec<_> = indices
-        .chunks(chunk)
-        .map(|indices| {
-          let (pattern, found) = (&pattern, &found);
-          scope.spawn(move || {
-            indices
-              .iter()
-              .filter_map(|&i| {
-                let candidate = &found[i as usize];
-                rank(candidate, pattern).map(|score| (i, candidate.tier, score))
-              })
-              .collect::<Vec<_>>()
-          })
-        })
-        .collect();
-      workers.into_iter().flat_map(|w| w.join().unwrap_or_default()).collect()
+    let chunks = indices.len().div_ceil(chunk);
+    if parts.len() < chunks {
+      parts.resize_with(chunks, Vec::new);
+    }
+    thread::scope(|scope| {
+      for (indices, part) in indices.chunks(chunk).zip(parts.iter_mut()) {
+        let (pattern, found) = (&pattern, &found);
+        scope.spawn(move || {
+          part.clear();
+          part.extend(indices.iter().filter_map(|&i| {
+            let candidate = &found[i as usize];
+            rank(candidate, pattern).map(|score| (i, candidate.tier, score))
+          }));
+        });
+      }
     });
+    hits.clear();
+    for part in &parts[..chunks] {
+      hits.extend_from_slice(part);
+    }
     let total = hits.len();
-    *last = Some(Narrowing {
-      query: query.to_owned(),
-      found: found.len(),
-      hits: hits.iter().map(|h| h.0).collect(),
-    });
-    drop(last);
+    narrowing.query.clear();
+    narrowing.query.push_str(query);
+    narrowing.found = found.len();
+    narrowing.hits.clear();
+    narrowing.hits.extend(hits.iter().map(|h| h.0));
+    *last = Some(narrowing);
     let order =
       |a: &(u32, u8, i32), b: &(u32, u8, i32)| compare((&found[a.0 as usize], a.2), (&found[b.0 as usize], b.2));
     if hits.len() > limit && limit > 0 {
