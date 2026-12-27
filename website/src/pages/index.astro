@@ -5,6 +5,8 @@ import Header from '../components/Header.astro'
 import ThemeShot from '../components/ThemeShot.astro'
 import batchRenameDark from '../assets/screens/batch-rename-dark.png'
 import batchRename from '../assets/screens/batch-rename.png'
+import quickOpenDark from '../assets/screens/quick-open-dark.png'
+import quickOpen from '../assets/screens/quick-open.png'
 import twoPanesDark from '../assets/screens/two-panes-dark.png'
 import twoPanes from '../assets/screens/two-panes.png'
 import Layout from '../layouts/Layout.astro'
@@ -106,6 +108,29 @@ const questions = [
       <p class="mt-16 max-w-[42rem] border-t border-stone pt-8 text-muted">
         And what you expect from your Mac: tabs, Quick Look with the space bar, a preview of the selection at the side, Get Info, drag and drop, Compress, Share, Eject, and undo for file operations.
       </p>
+    </section>
+
+    <section class="mx-auto max-w-6xl px-6 pb-24">
+      <div class="grid items-center gap-x-16 gap-y-12 lg:grid-cols-[1fr_1.3fr]">
+        <div class="max-w-[30rem]">
+          <h2 class="text-2xl">Quick Open, from any app</h2>
+          <p class="mt-4 text-muted">
+            When you don’t know where a file is, press ⇧⌘Space wherever you are and type. Huroo looks through your whole home folder, kept in an index that answers before you finish the word.
+          </p>
+          <p class="mt-4 text-muted">
+            Return opens the file, ⌘Return shows it in Huroo, ⌘Y previews it, and you can drag it into another app. Before you type, it lists what you opened last.
+          </p>
+          <p class="mt-4 text-muted">Free, like everything above.</p>
+        </div>
+        <ThemeShot
+          light={quickOpen}
+          dark={quickOpenDark}
+          widths={[680, 1360]}
+          sizes="(min-width: 72rem) 40rem, 100vw"
+          alt="Quick Open with “acme inv 26” typed: the 2026 invoices of the Acme Studio folder, matching letters in blue, and the keys to open, show in Huroo, Quick Look and copy the path."
+          class="shot w-full"
+        />
+      </div>
     </section>
 
     <section id="pro" class="scroll-mt-6 bg-paper">

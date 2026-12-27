@@ -180,7 +180,12 @@
         return try indexState(query: argument)
       case "quickopen":
         if !quickOpen.isShown { quickOpen.show(updating: false) }
-        if !argument.isEmpty { quickOpen.field.stringValue = argument == "\"\"" ? "" : argument }
+        if !argument.isEmpty {
+          quickOpen.field.stringValue = argument == "\"\"" ? "" : argument
+          // As if typed: the insertion point after the text, nothing selected.
+          quickOpen.field.currentEditor()?.selectedRange = NSRange(
+            location: quickOpen.field.stringValue.utf16.count, length: 0)
+        }
         await quickOpen.update()
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes]
@@ -236,10 +241,27 @@
       let window =
         title == nil && NSApp.keyWindow?.isVisible == true
         ? NSApp.keyWindow : NSApp.orderedWindows.first { $0.isVisible && (title.map($0.title.contains) ?? true) }
-      guard let window, let view = window.contentView?.superview ?? window.contentView,
-        let bitmap = view.bitmapImageRepForCachingDisplay(in: view.bounds)
-      else { throw ControlError(description: "no window to render") }
+      guard let window, let view = window.contentView?.superview ?? window.contentView else {
+        throw ControlError(description: "no window to render")
+      }
+      // At 2x at least, whichever display the window is on.
+      let scale = max(window.backingScaleFactor, 2)
+      guard
+        let bitmap = NSBitmapImageRep(
+          bitmapDataPlanes: nil, pixelsWide: Int(view.bounds.width * scale),
+          pixelsHigh: Int(view.bounds.height * scale),
+          bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB,
+          bytesPerRow: 0, bitsPerPixel: 0)
+      else { throw ControlError(description: "cannot make the bitmap") }
+      bitmap.size = view.bounds.size
       // With the screen asleep the window is never displayed, and tables only add rows when it is.
+      // Off screen there is nothing behind the window to blur: blend materials within it instead.
+      func effects(in view: NSView) -> [NSVisualEffectView] {
+        ((view as? NSVisualEffectView).map { [$0] } ?? []) + view.subviews.flatMap(effects(in:))
+      }
+      let behind = effects(in: view).filter { $0.blendingMode == .behindWindow }
+      for effect in behind { effect.blendingMode = .withinWindow }
+      defer { for effect in behind { effect.blendingMode = .behindWindow } }
       window.displayIfNeeded()
       view.cacheDisplay(in: view.bounds, to: bitmap)
       guard let png = bitmap.representation(using: .png, properties: [:]) else {
@@ -447,7 +469,9 @@
         }
         return view.subviews.lazy.compactMap(find(in:)).first
       }
-      let front = try NSApp.orderedWindows.first(where: \.isVisible) ?? currentTab().window
+      // orderedWindows leaves out panels such as Quick Open: the key window comes first.
+      let key = NSApp.keyWindow?.isVisible == true ? NSApp.keyWindow : nil
+      let front = try key ?? NSApp.orderedWindows.first(where: \.isVisible) ?? currentTab().window
       guard let root = (front?.attachedSheet ?? front)?.contentView, let button = find(in: root) else {
         throw ControlError(description: "no button \(name) in the front window or its sheet")
       }
