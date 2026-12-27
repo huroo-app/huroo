@@ -84,6 +84,8 @@
       key <combo>            sends a key: cmd+t, cmd+shift+g, down, return, escape, tab, space, delete
       type <text>            types text where the focus is
       wait [seconds]         until reloads and searches settle (default 5)
+      index [query]          the file index as JSON: ready, items, protected folders not entered yet;
+                             with a query, its 20 best matches in all it holds
       size <width> <height>  resizes the current window, its top left corner kept
       appearance <mode>      light, dark or system: the app's appearance, whatever the Mac's
       region                 where the current window and its panels are on screen: x,y,width,height
@@ -171,6 +173,8 @@
       case "type":
         for character in argument { try sendKey(String(character), literal: true) }
         return "ok"
+      case "index":
+        return try indexState(query: argument)
       case "wait":
         await settle(timeout: .seconds(Double(argument) ?? 5))
         return "ok"
@@ -244,6 +248,34 @@
       /// Titles of the other visible windows, front to back: Get Info...
       var others: [String]
       var windows: [Window]
+    }
+
+    private struct IndexState: Encodable {
+      var ready: Bool
+      var items: UInt64
+      var closed: [String]
+      var coversHome: Bool
+      var matches: [String]?
+    }
+
+    private func indexState(query: String) throws -> String {
+      guard let indexer else { throw ControlError(description: "no file index (HUROO_INDEX=0)") }
+      let index = indexer.index
+      let state = IndexState(
+        ready: index != nil,
+        items: index?.items() ?? 0,
+        closed: indexer.closed,
+        coversHome: indexer.covering(Self.home) != nil,
+        matches: query.isEmpty
+          ? nil
+          : index.map { index in
+            let listing = index.resultsEverywhere(query: query, limit: 20).listing
+            return (0..<listing.len()).compactMap { listing.row(index: $0)?.path }
+          }
+      )
+      let encoder = JSONEncoder()
+      encoder.outputFormatting = [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes]
+      return String(decoding: try encoder.encode(state), as: UTF8.self)
     }
 
     private struct Window: Encodable {

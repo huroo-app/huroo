@@ -26,7 +26,7 @@
 Check every UI change in the running app, not only in unit tests:
 
 - `scripts/run.sh [--no-build] [HUROO_VAR=value...]` builds the Debug app and opens it in the background (output in `build/run.log`); add `HUROO_STATE=memory` to leave the dev state untouched.
-- `scripts/huroo <command>` drives it through a socket (Debug builds only, `Control.swift`): `state` (windows, tabs, sidebar, focus, Go to Folder, sheets, other windows as JSON), `rows`, `go`, `select`, `menu`, `key cmd+shift+g`, `type`, `press <button>`, `pick <item>`, `wait`, `size <width> <height>`, `appearance light|dark|system`, `snapshot <png>`, `render <png> [title]`, `quit`. Add a command there when a check needs one.
+- `scripts/huroo <command>` drives it through a socket (Debug builds only, `Control.swift`): `state` (windows, tabs, sidebar, focus, Go to Folder, sheets, other windows as JSON), `rows`, `go`, `select`, `menu`, `key cmd+shift+g`, `type`, `press <button>`, `pick <item>`, `wait`, `size <width> <height>`, `appearance light|dark|system`, `index [query]`, `snapshot <png>`, `render <png> [title]`, `quit`. Add a command there when a check needs one.
 - With the screen locked or asleep the app never becomes active: menus and shortcuts still reach the front window through the socket, `snapshot` captures nothing and `render` draws the window from the app instead (without the sidebar's vibrancy).
 - `HurooUITests` (its own scheme) clicks and types in the app with XCTest: double-click, tabs, Go to Folder, search, folders shown inline, Get Info. It needs macOS Automation Mode, takes over the mouse while it runs, and works with the screen locked.
 
