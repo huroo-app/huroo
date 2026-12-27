@@ -18,11 +18,11 @@ const files = documents().filter(item => item.kind !== 'Folder').length
 const features = [
   {
     title: 'Search starts where you are',
-    text: 'Spotlight searches the whole Mac. Furet searches the folder in front of you and every folder under it, puts names that match before paths that do, and takes words in any order: “acme inv 26” finds the 2026 invoices in the Acme folder.',
+    text: 'Spotlight searches the whole Mac. Huroo searches the folder in front of you and every folder under it, puts names that match before paths that do, and takes words in any order: “acme inv 26” finds the 2026 invoices in the Acme folder.',
   },
   {
     title: 'One sort per folder',
-    text: 'Downloads shows what you just downloaded first, your projects stay by name. Furet keeps the sort of each folder, in every view, window and tab, and uses your default for the folders you never sorted.',
+    text: 'Downloads shows what you just downloaded first, your projects stay by name. Huroo keeps the sort of each folder, in every view, window and tab, and uses your default for the folders you never sorted.',
   },
   {
     title: 'Folders open in the list',
@@ -43,12 +43,12 @@ const proFeatures = [
 
 const questions = [
   {
-    q: 'Why isn’t Furet on the Mac App Store?',
-    a: 'Apps from the App Store run in a sandbox that only sees the folders you hand them. A file manager has to see all of them, so Furet is downloaded from here and updates itself.',
+    q: 'Why isn’t Huroo on the Mac App Store?',
+    a: 'Apps from the App Store run in a sandbox that only sees the folders you hand them. A file manager has to see all of them, so Huroo is downloaded from here and updates itself.',
   },
   {
-    q: 'Does Furet send anything about my files?',
-    a: 'No. There is no account and no analytics. Furet asks GitHub whether a new version is out, and asks Polar, who sells Furet Pro, to activate and check a license key.',
+    q: 'Does Huroo send anything about my files?',
+    a: 'No. There is no account and no analytics. Huroo asks GitHub whether a new version is out, and asks Polar, who sells Huroo Pro, to activate and check a license key.',
   },
   {
     q: 'Can I read the code?',
@@ -56,7 +56,7 @@ const questions = [
   },
   {
     q: 'What about Linux and Windows?',
-    a: 'They come after macOS. Search, sorting and file operations live in a Rust core that every version of Furet will share; only the interface is written for each system.',
+    a: 'They come after macOS. Search, sorting and file operations live in a Rust core that every version of Huroo will share; only the interface is written for each system.',
   },
 ]
 ---
@@ -66,7 +66,7 @@ const questions = [
   <main>
     <section class="mx-auto grid max-w-6xl gap-x-16 gap-y-7 px-6 pt-10 sm:pt-16 lg:grid-cols-[1.15fr_1fr] lg:items-end">
       <h1 class="text-[2.75rem] leading-[1.02] sm:text-3xl">
-        Type a few letters.<br class="max-sm:hidden" /> Furet finds the file.
+        Type a few letters.<br class="max-sm:hidden" /> Huroo finds the file.
       </h1>
       <div>
       <p class="max-w-[34rem] text-lg text-muted">
@@ -84,12 +84,12 @@ const questions = [
       </div>
     </section>
 
-    <section class="relative mt-12 px-3 sm:mt-14 sm:px-6" aria-label="Try Furet's search">
-      <div class="absolute inset-x-0 bottom-0 top-1/3 -z-10 bg-paper"></div>
+    <section class="demo-stage relative mt-12 px-3 sm:mt-14 sm:px-6" aria-label="Try Huroo's search">
+      <div class="tile-band absolute inset-x-0 bottom-0 top-1/3 -z-10"></div>
       <div class="mx-auto max-w-6xl pb-16">
         <Demo>
           A made-up Documents folder of {files.toLocaleString('en-US')} files: type in its search field, or open a folder.
-          On a real disk, Furet answers each keystroke in under 20 ms across 400,000 files.
+          On a real disk, Huroo answers each keystroke in under 20 ms across 400,000 files.
         </Demo>
       </div>
     </section>
@@ -112,17 +112,17 @@ const questions = [
       <div class="mx-auto max-w-6xl px-6 py-24">
         <div class="grid gap-12 lg:grid-cols-[1fr_1.4fr]">
           <div>
-            <h2 class="text-2xl">Furet Pro</h2>
+            <h2 class="text-2xl">Huroo Pro</h2>
             <p class="mt-4 text-xl">{pro.price}, once.</p>
             <ul class="mt-8 space-y-4 text-muted">
-              <li>Try every Pro feature free for {pro.trialDays} days of use: days you don’t open Furet don’t count. No account, no card.</li>
+              <li>Try every Pro feature free for {pro.trialDays} days of use: days you don’t open Huroo don’t count. No account, no card.</li>
               <li>One payment buys a year of updates. Pro keeps working, for good, in every version released during that year.</li>
               <li>Use it on up to {pro.macs} Macs.</li>
             </ul>
             <div class="mt-9">
               {pro.checkout
-                ? <a href={pro.checkout} class="button" data-umami-event="buy-pro">Buy Furet Pro for {pro.price}</a>
-                : <p class="text-muted">Start the trial or buy from <span class="text-ink">Furet &gt; Furet Pro…</span> in the app.</p>}
+                ? <a href={pro.checkout} class="button" data-umami-event="buy-pro">Buy Huroo Pro for {pro.price}</a>
+                : <p class="text-muted">Start the trial or buy from <span class="text-ink">Huroo &gt; Huroo Pro…</span> in the app.</p>}
             </div>
           </div>
           <dl class="grid gap-x-12 gap-y-10 sm:grid-cols-2">
@@ -140,7 +140,7 @@ const questions = [
             dark={twoPanesDark}
             widths={[800, 1600, 2400]}
             sizes="(min-width: 72rem) 70rem, 100vw"
-            alt="Furet with two panes: Downloads on the left, Documents on the right with Clients open in the list and the size of every folder."
+            alt="Huroo with two panes: Downloads on the left, Documents on the right with Clients open in the list and the size of every folder."
             class="shot w-full"
           />
           <ThemeShot

@@ -1,32 +1,48 @@
 @import 'tailwindcss';
 
-/* The logo's palette, brand/README.md, following the system's appearance. Yellow marks what was found, and nothing else. */
+/* Bricolage Grotesque (SIL OFL, public/fonts/OFL.txt), the wordmark's typeface: headings only. */
+@font-face {
+  font-family: 'Bricolage Grotesque';
+  src: url('/fonts/bricolage-grotesque.woff2') format('woff2');
+  font-weight: 600 800;
+  font-display: swap;
+}
+
+/* The logo's palette, brand/README.md. Light is the citron tile with its ink mask; dark is the night tile,
+   where citron takes over. Citron marks what was found and the one main action, nothing else. */
 :root {
   color-scheme: light dark;
-  --page: white;
-  --ink: #1c1d20;
+  --page: #fafaf5;
+  --ink: #121212;
   --ink-strong: black;
-  --muted: #5f636a;
-  --paper: #f3f4f6;
-  --stone: #d6d9de;
-  --yellow: #ffd04a;
-  /* Text on yellow, in both appearances. */
-  --on-yellow: #1c1d20;
-  --shadow: 28 29 32;
-  --ring: rgb(28 29 32 / 0.14);
+  --muted: #5b5b52;
+  --paper: #f0f0e4;
+  --stone: #dadacb;
+  --citron: #d9f24a;
+  --citron-deep: #c6e236;
+  /* Text on citron, in both appearances. */
+  --on-citron: #121212;
+  /* The main button: ink in light, citron in dark, like the mask. */
+  --action: #121212;
+  --on-action: #d9f24a;
+  --action-hover: black;
+  --shadow: 18 18 10;
+  --ring: rgb(18 18 18 / 0.12);
 }
 
 @media (prefers-color-scheme: dark) {
   :root {
-    --page: #141517;
-    --ink: #eceef1;
+    --page: #121212;
+    --ink: #f2f2ea;
     --ink-strong: white;
-    --muted: #9a9fa7;
-    --paper: #1d1f22;
-    --stone: #36393e;
-    --yellow: #f5c33b;
+    --muted: #a1a196;
+    --paper: #1b1b1b;
+    --stone: #34342f;
+    --action: #d9f24a;
+    --on-action: #121212;
+    --action-hover: #e6fb72;
     --shadow: 0 0 0;
-    --ring: rgb(255 255 255 / 0.12);
+    --ring: rgb(255 255 255 / 0.1);
   }
 }
 
@@ -36,12 +52,13 @@
   --color-muted: var(--muted);
   --color-paper: var(--paper);
   --color-stone: var(--stone);
-  --color-yellow: var(--yellow);
-  --color-on-yellow: var(--on-yellow);
+  --color-citron: var(--citron);
+  --color-on-citron: var(--on-citron);
 }
 
 @theme {
   --font-sans: 'Schibsted Grotesk Variable', ui-sans-serif, system-ui, sans-serif;
+  --font-display: 'Bricolage Grotesque', var(--font-sans);
   --font-mac: -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'Helvetica Neue', 'Segoe UI', sans-serif;
 
   /* A classical scale, 14 to 72. */
@@ -76,7 +93,8 @@
   }
 
   ::selection {
-    background: color-mix(in srgb, var(--color-yellow) 30%, var(--color-page));
+    background: var(--color-citron);
+    color: var(--color-on-citron);
   }
 
   :focus-visible {
@@ -89,8 +107,14 @@
   h2,
   h3 {
     text-wrap: balance;
-    font-weight: 650;
-    letter-spacing: -0.02em;
+    font-family: var(--font-display);
+    font-weight: 700;
+    letter-spacing: -0.015em;
+  }
+
+  h1 {
+    font-weight: 800;
+    letter-spacing: -0.035em;
   }
 
   p {
@@ -127,14 +151,14 @@
     gap: 0.6rem;
     padding: 0.8rem 1.3rem;
     border-radius: 999px;
-    background: var(--color-ink);
-    color: var(--color-page);
+    background: var(--action);
+    color: var(--on-action);
     font-weight: 600;
-    transition: background-color 150ms;
+    transition: background-color 150ms, color 150ms;
   }
 
   .button:hover {
-    background: var(--ink-strong);
+    background: var(--action-hover);
   }
 
   .button-quiet {
@@ -145,6 +169,8 @@
 
   .button-quiet:hover {
     background: var(--color-paper);
+    color: var(--color-ink);
+    box-shadow: inset 0 0 0 1.5px var(--color-ink);
   }
 
   .prose-page h2 {
@@ -178,6 +204,25 @@
 
 @layer components {
   /* A screenshot of the app, framed like a window. */
+  /* The app icon's tile, behind the demo window: citron in light, night in dark. */
+  .tile-band {
+    background: linear-gradient(var(--citron), var(--citron-deep));
+  }
+
+  .demo-stage .caption {
+    color: color-mix(in srgb, var(--on-citron) 78%, transparent);
+  }
+
+  @media (prefers-color-scheme: dark) {
+    .tile-band {
+      background: linear-gradient(#262626, #101010);
+    }
+
+    .demo-stage .caption {
+      color: var(--color-muted);
+    }
+  }
+
   .shot {
     border-radius: 14px;
     background: var(--color-page);

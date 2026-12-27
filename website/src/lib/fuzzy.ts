@@ -1,4 +1,4 @@
-// The app's search ranking (crates/furet-core/src/fuzzy.rs and search.rs), ported for the demo.
+// The app's search ranking (crates/huroo-core/src/fuzzy.rs and search.rs), ported for the demo.
 
 import type { Item } from './demo-tree'
 
@@ -148,7 +148,7 @@ export interface Matches {
   total: number
 }
 
-/** The best `limit` items for `query`, ordered like Furet orders them. */
+/** The best `limit` items for `query`, ordered like Huroo orders them. */
 export function search(items: Item[], query: string, limit: number): Matches {
   const atoms = query.split(/\s+/).map(fold).filter(Boolean)
   const hits: { item: Item, score: number }[] = []

@@ -1,40 +1,40 @@
-# Furet's logo
+# Huroo's logo
 
-The mark is a file list: plain rows, and one row found and pulled out, with a ferret's two eyes in it.
+A ferret's face is a bandit mask: Huroo's mark is that mask, black on a citron tile, its two eyes looking to the right, toward what you are looking for. In the wordmark, the pupils come back in the two o's.
 
-`python3 brand/make.py` draws every file here and the app icon (`Apps/macOS/Furet.icon`, Icon Composer's format) from the same geometry: change the drawing there, never in the SVGs. It also exports `furet-icon-macos.png`, the icon as macOS draws it, glass included, with Xcode's `ictool`, and copies the logo, the icon and the favicon into `website/`. The website's PNG icons and `og.png` are drawn from these files by hand: redo them when the logo changes.
+`uv run --with resvg-py python brand/make.py` draws every file here and the app icon (`Apps/macOS/Huroo.icon`, Icon Composer's format) from the same geometry: change the drawing there, never in the SVGs. It also exports `huroo-icon-macos.png`, the icon as macOS draws it, glass included, with Xcode's `ictool` (and the README's copy, `.github/assets/icon.png`), copies the logo, the icon and the favicon into `website/`, and renders the website's PNG icons (`favicon.ico`, `icon-192.png`, `icon-512.png`, `apple-touch-icon.png`, `maskable-512.png`). Only `website/public/og.png` is made by hand, from the logo and `huroo-icon-macos.png`: redo it when the logo changes.
 
-The wordmark is "furet" in [Gabarito](https://fonts.google.com/specimen/Gabarito) Bold (SIL Open Font License), kerned and outlined once into `wordmark.path`, so no file needs the font.
+The wordmark is "huroo" in [Bricolage Grotesque](https://github.com/ateliertriay/bricolage) ExtraBold (SIL Open Font License), outlined once into `wordmark.path`, so no file needs the font. The website uses the same font for its headings, self-hosted with its licence in `website/public/fonts/`: wght 600 to 800, opsz 24 to 96, Latin only, cut from the variable font with fonttools' `instancer` and `pyftsubset --flavor=woff2`.
 
 ## Files
 
 | File | Use |
 |---|---|
-| `furet-logo.svg` | Icon and wordmark side by side: the default, on light backgrounds |
-| `furet-logo-white.svg` | The same on dark backgrounds |
-| `furet-icon.svg` | The icon outside macOS: web, social avatars, documents |
-| `furet-icon-dark.svg` | The icon as macOS shows it in dark mode |
-| `furet-icon-small.svg` | Three rows instead of four, for 32 px and below (favicons) |
-| `furet-symbol.svg` | The rows without the tile, in ink |
-| `furet-symbol-black.svg`, `-white.svg` | One colour, for print, stamps and photos |
-| `furet-wordmark.svg`, `-white.svg` | The name alone, when the icon already shows nearby |
-| `furet-icon-macos.png` | The macOS icon at 1024 px, for the website and press |
+| `huroo-logo.svg` | Icon and wordmark side by side: the default, on light backgrounds |
+| `huroo-logo-on-dark.svg` | The same on dark backgrounds: the night tile and a citron wordmark |
+| `huroo-icon.svg` | The icon outside macOS: web, social avatars, documents |
+| `huroo-icon-dark.svg` | The icon as macOS shows it in dark mode |
+| `huroo-icon-small.svg` | Bigger pupils, for 32 px and below (favicons) |
+| `huroo-symbol.svg` | The mask without the tile, in ink |
+| `huroo-symbol-black.svg`, `-white.svg` | One colour, for print, stamps and photos |
+| `huroo-wordmark.svg` | The name alone, in ink, when the icon already shows nearby |
+| `huroo-wordmark-on-dark.svg` | The name alone in citron, on dark backgrounds |
+| `huroo-icon-macos.png` | The macOS icon at 1024 px, for the website and press |
 
 ## Colours
 
 | Name | Hex | Use |
 |---|---|---|
-| Yellow | `#FFD04A` | The found row, and what was found: the one accent |
-| Graphite | `#3E4146` to `#1C1D20` | The tile's gradient, top to bottom |
-| White | `#FFFFFF` | The other rows on the tile, at 55% |
-| Ink | `#1C1D20` | Wordmark, text, text on yellow |
-| Night | `#2C2E31` to `#161718` | The tile in dark mode |
-| Night yellow | `#F5C33B` | The found row in dark mode |
-| Night rows | `#D5D8DC` | The other rows in dark mode, at 45% |
+| Citron | `#D9F24A` | The tile, and the one accent: what was found, the main button |
+| Citron deep | `#C6E236` | The bottom of the tile's gradient |
+| Ink | `#121212` | The mask, the wordmark, text, text on citron |
+| Night | `#262626` to `#101010` | The tile in dark mode, where the mask turns citron |
+| Paper | `#FAFAF5` | Light backgrounds |
 
 ## Rules
 
-- Clear space around the logo: the height of the found row on every side.
-- Smallest sizes: the icon at 16 px (use `furet-icon-small.svg` up to 32 px), the logo at 24 px high.
-- The found row is the only solid one; the other rows stay see-through.
+- Clear space around the logo: the height of the mask on every side.
+- Smallest sizes: the icon at 16 px (use `huroo-icon-small.svg` up to 32 px), the logo at 24 px high.
+- The pupils always look right, and always sit in the eye holes; in the wordmark, only the two o's have them.
+- Citron goes behind ink, or ink behind citron: never citron text on white or paper, it can't be read.
 - Don't stretch, rotate, outline or shadow the mark, and don't retype the wordmark: use the files.

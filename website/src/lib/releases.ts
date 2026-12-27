@@ -20,7 +20,7 @@ interface GithubRelease {
 
 let cached: Promise<Release[]> | undefined
 
-/** Furet's published releases, newest first, read once per build. */
+/** Huroo's published releases, newest first, read once per build. */
 export function releases(): Promise<Release[]> {
   cached ??= fetchReleases()
   return cached
@@ -35,7 +35,7 @@ async function fetchReleases(): Promise<Release[]> {
   if (token)
     headers.Authorization = `Bearer ${token}`
 
-  const response = await fetch('https://api.github.com/repos/furet-app/furet/releases?per_page=100', { headers })
+  const response = await fetch('https://api.github.com/repos/huroo-app/huroo/releases?per_page=100', { headers })
   if (!response.ok)
     throw new Error(`GitHub releases: ${response.status} ${response.statusText}`)
 

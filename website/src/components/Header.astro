@@ -1,6 +1,6 @@
 ---
-import logoWhite from '../assets/furet-logo-white.svg'
-import logo from '../assets/furet-logo.svg'
+import logoDark from '../assets/huroo-logo-on-dark.svg'
+import logo from '../assets/huroo-logo.svg'
 import { download } from '../lib/releases'
 import { repository } from '../lib/site'
 
@@ -10,8 +10,8 @@ const { url } = await download()
 <header class="mx-auto flex max-w-6xl items-center justify-between gap-6 px-6 py-6">
   <a href="/" class="shrink-0">
     <picture>
-      <source media="(prefers-color-scheme: dark)" srcset={logoWhite.src} />
-      <img src={logo.src} width={logo.width} height={logo.height} alt="Furet" class="h-8 w-auto" />
+      <source media="(prefers-color-scheme: dark)" srcset={logoDark.src} />
+      <img src={logo.src} width={logo.width} height={logo.height} alt="Huroo" class="h-8 w-auto" />
     </picture>
   </a>
   <nav class="flex items-center gap-6 text-[0.9375rem] font-medium" aria-label="Main">

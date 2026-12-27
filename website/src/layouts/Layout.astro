@@ -10,20 +10,20 @@ interface Props {
   robots?: string
 }
 
-const site = Astro.site ?? new URL('https://furet.app')
+const site = Astro.site ?? new URL('https://huroo.app')
 const {
   title,
-  description = 'Furet is a fast file manager for macOS. Search the folder you are in as you type, and keep one sort per folder.',
+  description = 'Huroo is a fast file manager for macOS. Search the folder you are in as you type, and keep one sort per folder.',
   robots = 'index,follow',
 } = Astro.props
 
-const pageTitle = title ? `${title} - Furet` : 'Furet - A file manager for macOS that finds files as you type'
+const pageTitle = title ? `${title} - Huroo` : 'Huroo - A file manager for macOS that finds files as you type'
 const canonical = new URL(Astro.url.pathname, site).toString()
 const image = new URL('/og.png', site).toString()
 const structuredData = {
   '@context': 'https://schema.org',
   '@type': 'SoftwareApplication',
-  'name': 'Furet',
+  'name': 'Huroo',
   'url': site.toString(),
   'applicationCategory': 'UtilitiesApplication',
   'operatingSystem': 'macOS 15 or later',
@@ -44,9 +44,9 @@ const structuredData = {
     <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
     <link rel="manifest" href="/site.webmanifest" />
     <link rel="sitemap" href="/sitemap.xml" />
-    <meta name="theme-color" media="(prefers-color-scheme: light)" content="#ffffff" />
-    <meta name="theme-color" media="(prefers-color-scheme: dark)" content="#141517" />
-    <meta property="og:site_name" content="Furet" />
+    <meta name="theme-color" media="(prefers-color-scheme: light)" content="#fafaf5" />
+    <meta name="theme-color" media="(prefers-color-scheme: dark)" content="#121212" />
+    <meta property="og:site_name" content="Huroo" />
     <meta property="og:type" content="website" />
     <meta property="og:title" content={pageTitle} />
     <meta property="og:description" content={description} />
@@ -59,6 +59,6 @@ const structuredData = {
   </head>
   <body>
     <slot />
-    {import.meta.env.PROD && <script is:inline defer src={sonar.script} data-website-id={sonar.websiteId} data-domains="furet.app" />}
+    {import.meta.env.PROD && <script is:inline defer src={sonar.script} data-website-id={sonar.websiteId} data-domains="huroo.app" />}
   </body>
 </html>
