@@ -80,8 +80,8 @@ final class SearchSession {
     } else if core != nil, !progress.done {
       text += String(localized: ", searching (\(Int(progress.found)) items so far)", bundle: .module)
     }
-    if tagSearch == nil, !skipped.isEmpty {
-      let names = skipped.map { FileManager.default.displayName(atPath: $0) }.formatted(.list(type: .and))
+    if tagSearch == nil, case let shown = FileIndexer.names(of: skipped), !shown.isEmpty {
+      let names = shown.formatted(.list(type: .and))
       text += String(localized: ", not searched: \(names)", bundle: .module)
     }
     return text

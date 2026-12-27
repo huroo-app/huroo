@@ -15,7 +15,7 @@ struct FileIndexerTests {
     let store = try Store.inMemory()
     let indexer = FileIndexer(
       store: store, snapshot: nil, roots: [folder.path], protectedFolders: [folder.path + "/Documents"],
-      fullDiskAccess: false)
+      mediaFolders: [], fullDiskAccess: false)
     indexer.start()
     await indexer.ready()
     let browser = BrowserController(
@@ -90,5 +90,27 @@ struct FileIndexerTests {
     try await until { names(browser).contains("report.txt") }
     try await until { indexer.closed.isEmpty }
     try await until { indexer.index?.covers(folder: folder.path) == true }
+  }
+
+  @Test func keepsMusicClosedEvenWithFullDiskAccess() async throws {
+    let folder = try TempFolder(files: [:], folders: ["Documents", "Music", "Music/Music"])
+    try Data().write(to: URL(fileURLWithPath: folder.path + "/Music/Music/song.m4a"))
+    let music = folder.path + "/Music"
+    let indexer = FileIndexer(
+      store: try Store.inMemory(), snapshot: nil, roots: [folder.path],
+      protectedFolders: [folder.path + "/Documents"], mediaFolders: [music], fullDiskAccess: true)
+    indexer.start()
+    await indexer.ready()
+
+    // Full Disk Access opens Documents, not what macOS guards with Apple Music access.
+    #expect(indexer.closed == [music])
+    #expect(indexer.index?.closedUnder(folder: folder.path) == [music])
+    #expect(indexer.searching(folder.path).skipped == [music])
+  }
+
+  @Test func namesTheClosedFoldersThatExist() throws {
+    let folder = try TempFolder(files: [:], folders: ["Desktop", "Music"])
+    let names = FileIndexer.names(of: [folder.path + "/Desktop", folder.path + "/Downloads", folder.path + "/Music"])
+    #expect(names == ["Desktop", "Music"])
   }
 }

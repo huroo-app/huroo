@@ -389,10 +389,10 @@ final class QuickOpenController: NSWindowController, NSWindowDelegate, NSTextFie
   /// Under the results: the protected folders the index doesn't hold yet, else once the offer
   /// to open Huroo at login, which keeps Quick Open ready.
   private func updateNotice(searching: Bool) {
-    let closed = indexer?.closed ?? []
+    let closed = FileIndexer.names(of: indexer?.closed ?? [])
     for button in noticeButtons.arrangedSubviews { button.removeFromSuperview() }
     if searching, !closed.isEmpty {
-      let names = closed.map { FileManager.default.displayName(atPath: $0) }.formatted(.list(type: .and))
+      let names = closed.formatted(.list(type: .and))
       notice.stringValue = String(localized: "Not searched yet: \(names)", bundle: .module)
       noticeButtons.addArrangedSubview(
         Self.button(String(localized: "Search There Too", bundle: .module), "searchClosed", self, #selector(readClosed))

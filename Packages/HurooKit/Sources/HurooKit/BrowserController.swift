@@ -636,7 +636,8 @@ final class BrowserController: NSViewController {
 
   func updateStatus() {
     searchSkippedButton.isHidden =
-      search.map { !$0.showsResults || $0.skipped.isEmpty || $0.tagSearch != nil } ?? true || !transferStatus.isHidden
+      search.map { !$0.showsResults || FileIndexer.names(of: $0.skipped).isEmpty || $0.tagSearch != nil } ?? true
+      || !transferStatus.isHidden
     if let search, search.showsResults {
       statusLabel.stringValue = search.status(selected: table.numberOfSelectedRows)
       return

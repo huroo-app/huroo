@@ -13,15 +13,20 @@ private nonisolated func describe(_ error: any Error) -> String {
 /// read back from last time's snapshot, or built in the background, then FSEvents keep it up to
 /// date; it is saved now and then and on quit.
 ///
-/// macOS asks the user before an app reads Desktop, Documents or Downloads. The index never asks
-/// first: it keeps those folders as items without entering them until Huroo read them once on
-/// the user's behalf (opening them, or a search walking them), so that macOS already asked.
+/// macOS asks the user before an app reads Desktop, Documents or Downloads, or Music and Movies
+/// (Apple Music access). The index never asks first: it keeps those folders as items without entering them
+/// until Huroo read them once on the user's behalf (opening them, or a search walking them), so
+/// that macOS already asked.
 final class FileIndexer {
   /// What is indexed by default. The core leaves out ~/Library, build folders and hidden items.
   static var homeRoots: [String] { [AppController.home] }
-  /// The folders under the roots that macOS protects.
+  /// The folders under the roots that macOS protects, which Full Disk Access opens.
   static var homeProtectedFolders: [String] {
     ["Desktop", "Documents", "Downloads"].map { (AppController.home as NSString).appendingPathComponent($0) }
+  }
+  /// Listing these makes macOS ask for Apple Music access, which Full Disk Access doesn't give.
+  static var homeMediaFolders: [String] {
+    ["Music", "Movies"].map { (AppController.home as NSString).appendingPathComponent($0) }
   }
   /// How often changes are saved while the app runs.
   static let saveInterval = Duration.seconds(300)
@@ -44,13 +49,20 @@ final class FileIndexer {
     snapshot: String?,
     roots: [String] = homeRoots,
     protectedFolders: [String] = homeProtectedFolders,
+    mediaFolders: [String] = homeMediaFolders,
     fullDiskAccess: Bool = hasFullDiskAccess()
   ) {
     self.store = store
     self.snapshot = snapshot
     self.roots = roots
-    let asked = fullDiskAccess ? [] : Set((try? store.askedFolders(protected: protectedFolders)) ?? [])
-    closed = fullDiskAccess ? [] : protectedFolders.filter { !asked.contains($0) }
+    let folders = (fullDiskAccess ? [] : protectedFolders) + mediaFolders
+    let asked = Set((try? store.askedFolders(protected: folders)) ?? [])
+    closed = folders.filter { !asked.contains($0) }
+  }
+
+  /// The names to show for closed folders, of those that exist.
+  static func names(of folders: [String]) -> [String] {
+    folders.filter { FileManager.default.fileExists(atPath: $0) }.map { FileManager.default.displayName(atPath: $0) }
   }
 
   /// Reading the TCC database needs Full Disk Access, and never makes macOS ask.
