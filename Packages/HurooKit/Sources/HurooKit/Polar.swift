@@ -10,12 +10,11 @@ struct Polar: Sendable {
   /// Polar's checkout link for Huroo Pro.
   let checkout: URL?
 
-  // Empty until Huroo's Polar organization exists: Pro can't be bought or activated meanwhile.
   static let production = Polar(
     api: URL(string: "https://api.polar.sh")!,
-    organization: "",
-    benefit: "",
-    checkout: nil
+    organization: "99e61cc2-ebca-447f-b4ef-ef8c44f89763",
+    benefit: "7acaae29-f85e-4245-a326-e8e75aad7586",
+    checkout: URL(string: "https://buy.polar.sh/polar_cl_iRC16mo3V1U0dvdqX8ZURVYzbv0VD4ZTADVxb1ezMME")
   )
 
   static let sandbox = Polar(

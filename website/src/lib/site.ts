@@ -14,6 +14,6 @@ export const pro = {
   macs: 3,
   trialDays: 14,
   // Polar's checkout link and customer portal: the site hides what isn't set yet.
-  checkout: '',
-  portal: '',
+  checkout: 'https://buy.polar.sh/polar_cl_iRC16mo3V1U0dvdqX8ZURVYzbv0VD4ZTADVxb1ezMME',
+  portal: 'https://polar.sh/huroo/portal',
 }
