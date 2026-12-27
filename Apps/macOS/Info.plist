@@ -5,7 +5,7 @@
 	<key>SUFeedURL</key>
 	<string>https://github.com/huroo-app/huroo/releases/latest/download/appcast.xml</string>
 	<key>SUPublicEDKey</key>
-	<string>HUROO_SPARKLE_PUBLIC_KEY</string>
+	<string>ZSmZ6IzM+Vw9s0NTLOuGzZZeR8OKn1iF/gQKlYz0Zvs=</string>
 	<key>SUEnableAutomaticChecks</key>
 	<true/>
 	<key>HurooReleaseDate</key>

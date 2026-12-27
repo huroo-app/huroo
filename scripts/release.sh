@@ -23,8 +23,6 @@ version=$(awk -F'"' '/MARKETING_VERSION:/ { print $2 }' project.yml)
 build=$(awk -F'"' '/CURRENT_PROJECT_VERSION:/ { print $2 }' project.yml)
 tag="v$version"
 public_key=$(/usr/libexec/PlistBuddy -c "Print :SUPublicEDKey" Apps/macOS/Info.plist)
-[[ $public_key != HUROO_SPARKLE_PUBLIC_KEY ]] ||
-  { echo "error: put the public key of Sparkle's \"$SPARKLE_ACCOUNT\" key in Apps/macOS/Info.plist first" >&2; exit 1; }
 out="build/release/$version"
 dmg="$out/Huroo-$version.dmg"
 
