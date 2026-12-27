@@ -499,7 +499,7 @@ fn list(job: &Job, shared: &Shared) -> (Vec<Candidate>, Vec<Job>) {
     };
     let file_type = entry.file_type().ok();
     let is_dir = file_type.is_some_and(|t| t.is_dir());
-    if is_dir && !is_package(&name) && same_device(&entry, shared) {
+    if is_dir && !is_package(&name) && same_device(&entry, shared) && !is_data_volume(&job.dir, &name) {
       let tier = if NOISE.contains(&name.as_str()) { 1 } else { job.tier };
       jobs.push(Job {
         dir: entry.path(),
@@ -523,6 +523,12 @@ pub fn is_package(name: &str) -> bool {
     Some((stem, ext)) if !stem.is_empty() => PACKAGES.iter().any(|p| p.eq_ignore_ascii_case(ext)),
     _ => false,
   }
+}
+
+/// macOS's data volume, which shares `/`'s device and is already reached through the firmlinks
+/// (`/Users`, `/Applications`...): searching into it would find everything twice.
+fn is_data_volume(parent: &Path, name: &str) -> bool {
+  cfg!(target_os = "macos") && name == "Data" && parent == Path::new("/System/Volumes")
 }
 
 #[cfg(unix)]
@@ -708,5 +714,12 @@ mod tests {
   fn a_file_is_not_a_search_root() {
     let dir = tree(&["file.txt"]);
     assert!(Search::start(&dir.path().join("file.txt"), Options::default()).is_err());
+  }
+
+  #[test]
+  fn the_data_volume_is_found_but_not_searched_into() {
+    assert!(is_data_volume(Path::new("/System/Volumes/"), "Data") == cfg!(target_os = "macos"));
+    assert!(!is_data_volume(Path::new("/Volumes"), "Data"));
+    assert!(!is_data_volume(Path::new("/System/Volumes"), "Preboot"));
   }
 }
