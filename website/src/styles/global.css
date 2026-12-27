@@ -8,8 +8,8 @@
   font-display: swap;
 }
 
-/* The logo's palette, brand/README.md. Light is the citron tile with its ink mask; dark is the night tile,
-   where citron takes over. Citron marks what was found and the one main action, nothing else. */
+/* The logo's palette, brand/README.md. The citron tile with its ink mask in both appearances; in dark,
+   citron also takes over the main button. Citron marks what was found and the one main action, nothing else. */
 :root {
   color-scheme: light dark;
   --page: #fafaf5;

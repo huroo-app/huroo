@@ -104,10 +104,6 @@ def light_tile(**kw):
     return tile(CITRON, CITRON_DEEP, INK, **kw)
 
 
-def dark_tile(**kw):
-    return tile(NIGHT_TOP, NIGHT_BOTTOM, CITRON, **kw)
-
-
 def full_bleed(scale):
     """The tile's colours edge to edge, for icons the platform rounds itself (iOS, Android)."""
     return f'<defs>{gradient("bleed", CITRON, CITRON_DEEP)}</defs><rect width="256" height="256" fill="url(#bleed)"/>{symbol(INK, scale)}'
@@ -174,9 +170,8 @@ LOCKUP_WIDTH = LOCKUP_X + (WORD_RIGHT - WORD_LEFT) * LOCKUP_SCALE + 8
 
 
 def lockup(on_dark=False):
-    if on_dark:
-        return dark_tile(gid="tile-dark") + word(CITRON, LOCKUP_SCALE, LOCKUP_X, LOCKUP_BASELINE)
-    return light_tile() + word(INK, LOCKUP_SCALE, LOCKUP_X, LOCKUP_BASELINE)
+    """The citron tile on any background: only the wordmark follows it, ink or paper."""
+    return light_tile() + word(PAPER if on_dark else INK, LOCKUP_SCALE, LOCKUP_X, LOCKUP_BASELINE)
 
 
 def svg(size, body, title="Huroo", view=None):
@@ -201,7 +196,7 @@ def srgb(hex_color, alpha=1):
 
 def icon_json():
     """Icon Composer's description: a citron tile with the ink mask in glass, the pupils in front.
-    In dark mode the tile goes to night and the mask to citron."""
+    With the Dark icon style of System Settings, the tile goes to night and the mask to citron."""
     down = {"start": {"x": 0.5, "y": 0}, "stop": {"x": 0.5, "y": 1}}
     fills = [{"value": {"solid": srgb(INK)}}, {"appearance": "dark", "value": {"solid": srgb(CITRON)}}]
     group = lambda name, shadow: {
@@ -246,7 +241,6 @@ def main():
     symbol_size = symbol_view[2:]
     files = {
         "huroo-icon.svg": svg((256, 256), light_tile()),
-        "huroo-icon-dark.svg": svg((256, 256), dark_tile()),
         "huroo-icon-small.svg": svg((256, 256), light_tile(scale=1.12, pupil_r=SMALL_PUPIL_R)),
         "huroo-symbol.svg": svg(symbol_size, symbol(INK), view=symbol_view),
         "huroo-symbol-black.svg": svg(symbol_size, symbol("#000"), view=symbol_view),

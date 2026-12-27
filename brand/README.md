@@ -11,9 +11,8 @@ The wordmark is "huroo" in [Bricolage Grotesque](https://github.com/ateliertriay
 | File | Use |
 |---|---|
 | `huroo-logo.svg` | Icon and wordmark side by side: the default, on light backgrounds |
-| `huroo-logo-on-dark.svg` | The same on dark backgrounds: the night tile and a citron wordmark |
+| `huroo-logo-on-dark.svg` | The same on dark backgrounds: the citron tile and a paper wordmark |
 | `huroo-icon.svg` | The icon outside macOS: web, social avatars, documents |
-| `huroo-icon-dark.svg` | The icon as macOS shows it in dark mode |
 | `huroo-icon-small.svg` | Bigger pupils, for 32 px and below (favicons) |
 | `huroo-symbol.svg` | The mask without the tile, in ink |
 | `huroo-symbol-black.svg`, `-white.svg` | One colour, for print, stamps and photos |
@@ -28,13 +27,14 @@ The wordmark is "huroo" in [Bricolage Grotesque](https://github.com/ateliertriay
 | Citron | `#D9F24A` | The tile, and the one accent: what was found, the main button |
 | Citron deep | `#C6E236` | The bottom of the tile's gradient |
 | Ink | `#121212` | The mask, the wordmark, text, text on citron |
-| Night | `#262626` to `#101010` | The tile in dark mode, where the mask turns citron |
-| Paper | `#FAFAF5` | Light backgrounds |
+| Night | `#262626` to `#101010` | The app icon's tile in the Dark icon style of System Settings, where the mask turns citron |
+| Paper | `#FAFAF5` | Light backgrounds, the wordmark on dark ones |
 
 ## Rules
 
 - Clear space around the logo: the height of the mask on every side.
 - Smallest sizes: the icon at 16 px (use `huroo-icon-small.svg` up to 32 px), the logo at 24 px high.
 - The pupils always look right, and always sit in the eye holes; in the wordmark, only the two o's have them.
+- The tile is citron everywhere, on light and dark backgrounds alike; only the app icon turns night, in the Dark icon style.
 - Citron goes behind ink, or ink behind citron: never citron text on white or paper, it can't be read.
 - Don't stretch, rotate, outline or shadow the mark, and don't retype the wordmark: use the files.
