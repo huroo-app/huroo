@@ -49,6 +49,9 @@ pub struct Exclusions {
   pub names: Vec<String>,
   /// Items whose name starts with a dot.
   pub hidden: bool,
+  /// Folders kept as items but not entered: macOS asks the user before an app reads some
+  /// (Desktop, Documents...), and the index must not be what makes it ask.
+  pub closed: Vec<PathBuf>,
 }
 
 impl Default for Exclusions {
@@ -58,6 +61,7 @@ impl Default for Exclusions {
       paths: home.map(|home| home.join("Library")).into_iter().collect(),
       names: NOISE.iter().map(|name| (*name).to_owned()).collect(),
       hidden: true,
+      closed: Vec::new(),
     }
   }
 }
@@ -71,6 +75,14 @@ impl Exclusions {
         .paths
         .iter()
         .any(|p| p.file_name() == Some(OsStr::new(name)) && p.parent() == Some(dir))
+  }
+
+  /// Whether the folder `name` in `dir` is kept but not entered.
+  pub(crate) fn closes(&self, dir: &Path, name: &str) -> bool {
+    self
+      .closed
+      .iter()
+      .any(|p| p.file_name() == Some(OsStr::new(name)) && p.parent() == Some(dir))
   }
 }
 
@@ -675,6 +687,12 @@ impl Index {
     self.search(query, limit, Some(folder))
   }
 
+  /// Whether `folder` is indexed with all it holds, so that `matches_in` finds what a search
+  /// started there would, minus the exclusions.
+  pub fn covers(&self, folder: &Path) -> bool {
+    !self.exclusions.closed.iter().any(|c| c.starts_with(folder)) && self.read().dir_at(&self.roots, folder).is_some()
+  }
+
   fn search(&self, query: &str, limit: usize, folder: Option<&Path>) -> Matches {
     let none = Matches {
       paths: Vec::new(),
@@ -1267,6 +1285,7 @@ fn list(job: &Job, exclusions: &Exclusions) -> Vec<(String, Kind)> {
         if !search::is_package(&name)
           && search::same_device_as(&entry, job.device)
           && !search::is_data_volume(&job.dir, &name)
+          && !exclusions.closes(&job.dir, &name)
         {
           Kind::Dir
         } else {
@@ -1484,6 +1503,39 @@ mod tests {
       assert_eq!(index.matches("furet", 10).total, 3);
     }
     assert!(index.matches("node_modules", 10).paths.is_empty());
+  }
+
+  #[test]
+  fn keeps_closed_folders_without_entering_them() {
+    let dir = tree(&["Documents/report.txt", "Desktop/report.md", "report.csv"]);
+    let root = dir.path();
+    let exclusions = Exclusions {
+      closed: vec![root.join("Documents")],
+      ..exclusions(root)
+    };
+    let index = Index::build(&[root.to_path_buf()], exclusions.clone()).unwrap();
+    assert_eq!(
+      relative(root, &index.matches("report", 10)),
+      ["Desktop/report.md", "report.csv"]
+    );
+    assert_eq!(relative(root, &index.matches("documents", 10)), ["Documents"]);
+    let search = Search::start_excluding(root, Options::default(), exclusions).unwrap();
+    search.wait();
+    assert_eq!(index.matches("report", 10), search.matches("report", 10));
+    assert!(!index.covers(root));
+    assert!(!index.covers(&root.join("Documents")));
+    assert!(index.covers(&root.join("Desktop")));
+    assert!(!index.covers(&root.join("nowhere")));
+    fs::write(root.join("Documents/new report.txt"), "").unwrap();
+    index.apply(&[
+      Event::new(root.join("Documents/new report.txt"), 0),
+      Event::new(root.join("Documents"), flags::MUST_SCAN_SUB_DIRS),
+    ]);
+    assert_eq!(index.matches("report", 10).total, 2);
+    let file = root.join("Library/index.bin");
+    fs::create_dir_all(file.parent().unwrap()).unwrap();
+    index.save(&file).unwrap();
+    assert_eq!(Index::load(&file).unwrap().exclusions(), index.exclusions());
   }
 
   #[test]

@@ -15,7 +15,7 @@ use super::{Exclusions, Index, KIND_BITS, Kind, NO_PARENT, NONE, Names, Node, Ro
 use crate::search;
 
 const MAGIC: &[u8; 8] = b"FURETIDX";
-const VERSION: u32 = 1;
+const VERSION: u32 = 2;
 
 impl Index {
   /// Writes the index to `path` atomically, and returns its size in bytes.
@@ -55,6 +55,10 @@ impl Index {
     out.u32(self.exclusions.names.len() as u32);
     for name in &self.exclusions.names {
       out.str(name);
+    }
+    out.u32(self.exclusions.closed.len() as u32);
+    for path in &self.exclusions.closed {
+      out.str(&path.to_string_lossy());
     }
     // New ids for what's left, in the same order: parents stay before their children.
     const USED: u32 = NONE - 1;
@@ -136,7 +140,15 @@ impl Index {
       .map(|_| input.str().map(PathBuf::from))
       .collect::<io::Result<_>>()?;
     let names = (0..input.u32()?).map(|_| input.str()).collect::<io::Result<_>>()?;
-    let exclusions = Exclusions { paths, names, hidden };
+    let closed = (0..input.u32()?)
+      .map(|_| input.str().map(PathBuf::from))
+      .collect::<io::Result<_>>()?;
+    let exclusions = Exclusions {
+      paths,
+      names,
+      hidden,
+      closed,
+    };
 
     let name_count = input.u32()? as usize;
     let text = input.str()?;

@@ -110,9 +110,10 @@ extension Bench {
   /// until the window shows its results.
   static func search(_ browser: BrowserController, _ query: String, timed: Bool) async {
     let started = ContinuousClock.now
+    await browser.indexer?.ready()
     await browser.setSearchQuery(String(query.prefix(1)))
-    guard let core = browser.search?.core else { return }
-    await Task.detached { core.wait() }.value
+    guard let session = browser.search else { return }
+    if let core = session.core { await Task.detached { core.wait() }.value }
     let walked = ContinuousClock.now - started
     var keystrokes: [Duration] = []
     for length in 1...query.count {
@@ -123,13 +124,18 @@ extension Bench {
       keystrokes.append(ContinuousClock.now - typed)
     }
     browser.searchItem?.searchField.stringValue = query
-    browser.search?.progress = core.progress()
+    if let core = session.core { session.progress = core.progress() }
     browser.updateStatus()
     guard timed else { return }
     keystrokes.sort()
-    let progress = core.progress()
+    let source =
+      if let index = session.index {
+        "index ready in \(Format.ms(walked)) with \(index.items()) items"
+      } else {
+        "walk \(Format.ms(walked)) for \(session.progress.found) items"
+      }
     print(
-      "BENCH search: walk \(Format.ms(walked)) for \(progress.found) items, \(browser.search?.total ?? 0) matches"
+      "BENCH search: \(source), \(session.total) matches"
         + " for \"\(query)\"; keystroke p50 \(Format.ms(keystrokes[keystrokes.count / 2])),"
         + " max \(Format.ms(keystrokes.last ?? .zero))"
     )

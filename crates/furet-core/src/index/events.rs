@@ -297,6 +297,7 @@ impl Index {
       if search::is_package(&name)
         || device.is_some_and(|d| search::device(&metadata) != Some(d))
         || search::is_data_volume(parent, &name)
+        || self.exclusions.closes(parent, &name)
       {
         Kind::Folder
       } else {

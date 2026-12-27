@@ -45,6 +45,7 @@ fn main() {
           paths: Vec::new(),
           names: Vec::new(),
           hidden: true,
+          closed: Vec::new(),
         }
       }
       "--scope" => scope = args.next().map(PathBuf::from),

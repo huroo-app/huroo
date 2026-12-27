@@ -174,6 +174,38 @@ impl Store {
     Ok(())
   }
 
+  /// Folders macOS protects (Desktop, Documents...) that Furet already tried to read, so macOS
+  /// already asked about them: the file index may enter them.
+  pub fn asked_folders(&self) -> Result<Vec<PathBuf>, Error> {
+    let stored: Option<String> = self
+      .conn
+      .query_row("SELECT value FROM setting WHERE name = 'asked_folders'", [], |row| {
+        row.get(0)
+      })
+      .optional()?;
+    Ok(stored.unwrap_or_default().lines().map(PathBuf::from).collect())
+  }
+
+  pub fn add_asked_folder(&self, dir: &Path) -> Result<(), Error> {
+    let mut folders = self.asked_folders()?;
+    let dir = PathBuf::from(normalize(dir));
+    if folders.contains(&dir) {
+      return Ok(());
+    }
+    folders.push(dir);
+    let value = folders
+      .iter()
+      .map(|f| f.to_string_lossy())
+      .collect::<Vec<_>>()
+      .join("\n");
+    self.conn.execute(
+      "INSERT INTO setting (name, value) VALUES ('asked_folders', ?1)
+       ON CONFLICT (name) DO UPDATE SET value = excluded.value",
+      [value],
+    )?;
+    Ok(())
+  }
+
   fn flag(&self, name: &str) -> Result<bool, Error> {
     let stored: Option<String> = self
       .conn
@@ -500,6 +532,19 @@ mod tests {
     store.set_shows_preview(true).unwrap();
     assert!(store.shows_preview().unwrap());
     assert!(!store.shows_folder_sizes().unwrap());
+  }
+
+  #[test]
+  fn remembers_the_folders_macos_asked_about() {
+    let store = Store::in_memory().unwrap();
+    assert!(store.asked_folders().unwrap().is_empty());
+    store.add_asked_folder(Path::new("/Users/me/Documents/")).unwrap();
+    store.add_asked_folder(Path::new("/Users/me/Desktop")).unwrap();
+    store.add_asked_folder(Path::new("/Users/me/Documents")).unwrap();
+    assert_eq!(
+      store.asked_folders().unwrap(),
+      [PathBuf::from("/Users/me/Documents"), PathBuf::from("/Users/me/Desktop")]
+    );
   }
 
   #[test]

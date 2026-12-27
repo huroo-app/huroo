@@ -33,7 +33,7 @@ final class BrowserWindowController: NSWindowController, NSToolbarDelegate, NSWi
 
   init(app: AppController, directory: String, second: String? = nil, launchTasks: Bool = false) {
     self.app = app
-    browser = BrowserController(options: app.options, store: app.store, pro: app.pro)
+    browser = BrowserController(options: app.options, store: app.store, pro: app.pro, indexer: app.indexer)
     panes = [browser]
     sidebar = SidebarController(store: app.store)
     let window = NSWindow(
@@ -201,7 +201,7 @@ final class BrowserWindowController: NSWindowController, NSToolbarDelegate, NSWi
 
   private func addPane(at dir: String) {
     guard let app, panes.count == 1 else { return }
-    let pane = BrowserController(options: app.options, store: app.store, pro: app.pro)
+    let pane = BrowserController(options: app.options, store: app.store, pro: app.pro, indexer: app.indexer)
     pane.isActive = false
     configure(pane)
     panes.append(pane)

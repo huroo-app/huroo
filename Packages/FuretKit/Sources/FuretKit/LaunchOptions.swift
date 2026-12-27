@@ -17,6 +17,9 @@ public struct LaunchOptions: Sendable {
   public var stateFile: String?
   /// `FURET_CONTROL=<socket>`, Debug builds only: `scripts/furet` drives the app through it.
   public var control: String?
+  /// Whether name searches go through the index of the home folder. `FURET_INDEX=0` or `1`;
+  /// by default, off for benchmarks and snapshots without a search.
+  public var index: Bool
 
   public init(
     directory: String? = nil,
@@ -24,7 +27,8 @@ public struct LaunchOptions: Sendable {
     snapshot: String? = nil,
     search: String? = nil,
     stateFile: String? = nil,
-    control: String? = nil
+    control: String? = nil,
+    index: Bool = false
   ) {
     self.directory = directory
     self.bench = bench
@@ -32,6 +36,7 @@ public struct LaunchOptions: Sendable {
     self.search = search
     self.stateFile = stateFile
     self.control = control
+    self.index = index
   }
 
   public static func fromEnvironment() -> LaunchOptions {
@@ -56,12 +61,18 @@ public struct LaunchOptions: Sendable {
       snapshot: snapshot,
       search: env["FURET_SEARCH"],
       stateFile: stateFile,
-      control: env["FURET_CONTROL"]
+      control: env["FURET_CONTROL"],
+      index: env["FURET_INDEX"].map { $0 != "0" } ?? ((bench == nil && snapshot == nil) || env["FURET_SEARCH"] != nil)
     )
   }
 }
 
 extension LaunchOptions {
+  /// The index is saved next to the state, and only with it.
+  var indexFile: String? {
+    stateFile.map { (($0 as NSString).deletingLastPathComponent as NSString).appendingPathComponent("index.bin") }
+  }
+
   /// The state file, or a store that forgets on quit when there is none or it can't be opened.
   func openStore() -> Store {
     if let stateFile {

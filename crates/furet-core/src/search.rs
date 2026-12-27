@@ -541,7 +541,8 @@ fn list(job: &Job, shared: &Shared) -> (Vec<Candidate>, Vec<Job>) {
     };
     let file_type = entry.file_type().ok();
     let is_dir = file_type.is_some_and(|t| t.is_dir());
-    if is_dir && !is_package(&name) && same_device(&entry, shared) && !is_data_volume(&job.dir, &name) {
+    let closed = shared.exclusions.as_ref().is_some_and(|e| e.closes(&job.dir, &name));
+    if is_dir && !is_package(&name) && same_device(&entry, shared) && !is_data_volume(&job.dir, &name) && !closed {
       let tier = if NOISE.contains(&name.as_str()) { 1 } else { job.tier };
       jobs.push(Job {
         dir: entry.path(),

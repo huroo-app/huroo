@@ -94,6 +94,7 @@ final class BrowserController: NSViewController {
   let options: LaunchOptions
   let store: Store
   let pro: ProController?
+  let indexer: FileIndexer?
   /// Folder sizes, measured while Furet Pro's setting is on.
   var sizes: FolderSizes?
   var sizesPoll: Task<Void, Never>?
@@ -147,10 +148,11 @@ final class BrowserController: NSViewController {
   /// The folder shown, or the one being opened.
   var currentDirectory: String { history.current ?? startDirectory }
 
-  init(options: LaunchOptions, store: Store, pro: ProController? = nil) {
+  init(options: LaunchOptions, store: Store, pro: ProController? = nil, indexer: FileIndexer? = nil) {
     self.options = options
     self.store = store
     self.pro = pro
+    self.indexer = indexer
     super.init(nibName: nil, bundle: nil)
     if measuresFolders { sizes = FolderSizes() }
     for name in [ProController.didChange, Self.folderSizesDidChange] {
@@ -318,6 +320,7 @@ final class BrowserController: NSViewController {
       }
     }.value
     let opened = ContinuousClock.now - started
+    indexer?.didRead(dir, walked: false)
     switch result {
     case .failure(let error):
       log.error("cannot open \(dir, privacy: .private): \(FileOperations.message(error), privacy: .public)")

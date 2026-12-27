@@ -8,7 +8,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use furet_core::{
   Entry, EntryKind, ListOptions, Sort, SortDirection, SortKey as CoreSortKey, batch_rename, contents, folder_sizes,
-  jump, license, ops, search, size, store,
+  index, jump, license, ops, search, size, store,
 };
 
 uniffi::setup_scaffolding!();
@@ -491,6 +491,122 @@ impl SearchResults {
   }
 }
 
+/// Everything under some folders, kept up to date from file system events once watched, which
+/// names searches match against without walking. Building, loading, saving and watching block:
+/// call them off the main thread. Queries run while updates apply.
+#[derive(uniffi::Object)]
+pub struct FileIndex {
+  index: Arc<index::Index>,
+  #[cfg(target_os = "macos")]
+  watcher: Mutex<Option<index::Watcher>>,
+}
+
+#[uniffi::export]
+impl FileIndex {
+  /// Walks `roots`, leaving out the default exclusions (~/Library, build folders, hidden items),
+  /// and keeping the `closed` folders as items without entering them.
+  #[uniffi::constructor]
+  pub fn build(roots: Vec<String>, closed: Vec<String>) -> Result<Arc<Self>, FuretError> {
+    let roots: Vec<PathBuf> = roots.into_iter().map(PathBuf::from).collect();
+    Ok(Self::new(index::Index::build(&roots, index_exclusions(closed))?))
+  }
+
+  /// Reads the index `save` wrote, if it holds the same roots and exclusions as `build` with
+  /// these would. What changed since comes from `watch`.
+  #[uniffi::constructor]
+  pub fn load(path: String, roots: Vec<String>, closed: Vec<String>) -> Result<Arc<Self>, FuretError> {
+    let index = index::Index::load(Path::new(&path))?;
+    let roots: Vec<PathBuf> = roots.into_iter().map(PathBuf::from).collect();
+    if index.roots() != roots || *index.exclusions() != index_exclusions(closed) {
+      return Err(std::io::Error::new(std::io::ErrorKind::InvalidData, "index of other folders").into());
+    }
+    Ok(Self::new(index))
+  }
+
+  /// Follows changes from the last event the index reflects; replaying the events since takes
+  /// a moment (`wait_caught_up`). Without FSEvents, does nothing.
+  pub fn watch(&self) -> Result<(), FuretError> {
+    #[cfg(target_os = "macos")]
+    {
+      let watcher = self.index.watch()?;
+      *self.watcher.lock().unwrap_or_else(|e| e.into_inner()) = Some(watcher);
+    }
+    Ok(())
+  }
+
+  /// Waits until the events missed while not watching were applied; false after the timeout.
+  pub fn wait_caught_up(&self, timeout_ms: u32) -> bool {
+    #[cfg(target_os = "macos")]
+    if let Some(watcher) = &*self.watcher.lock().unwrap_or_else(|e| e.into_inner()) {
+      return watcher.wait_caught_up(std::time::Duration::from_millis(timeout_ms.into()));
+    }
+    let _ = timeout_ms;
+    true
+  }
+
+  /// Stops following changes.
+  pub fn unwatch(&self) {
+    #[cfg(target_os = "macos")]
+    self.watcher.lock().unwrap_or_else(|e| e.into_inner()).take();
+  }
+
+  /// Writes it to `path` atomically; returns the size written.
+  pub fn save(&self, path: String) -> Result<u64, FuretError> {
+    Ok(self.index.save(Path::new(&path))?)
+  }
+
+  /// How many items it holds.
+  pub fn items(&self) -> u64 {
+    self.index.len() as u64
+  }
+
+  /// Memory it holds, in bytes.
+  pub fn heap_size(&self) -> u64 {
+    self.index.heap_size().total() as u64
+  }
+
+  /// Changes with every update applied: a save can be skipped while it stays the same.
+  pub fn last_event_id(&self) -> u64 {
+    self.index.last_event_id()
+  }
+
+  /// Whether `results(folder...)` finds what a search started at `folder` would, minus the
+  /// exclusions.
+  pub fn covers(&self, folder: String) -> bool {
+    self.index.covers(Path::new(&folder))
+  }
+
+  /// The `limit` best matches for `query` under `folder`, ranked like a search started there,
+  /// read from disk now.
+  pub fn results(&self, folder: String, query: String, limit: u32) -> SearchResults {
+    let folder = PathBuf::from(folder);
+    let matches = self.index.matches_in(&folder, &query, limit as usize);
+    SearchResults::new(&folder, matches)
+  }
+
+  /// The `limit` best matches for `query` in all the index holds.
+  pub fn results_everywhere(&self, query: String, limit: u32) -> SearchResults {
+    SearchResults::new(Path::new("/"), self.index.matches(&query, limit as usize))
+  }
+}
+
+impl FileIndex {
+  fn new(index: index::Index) -> Arc<Self> {
+    Arc::new(Self {
+      index: Arc::new(index),
+      #[cfg(target_os = "macos")]
+      watcher: Mutex::new(None),
+    })
+  }
+}
+
+fn index_exclusions(closed: Vec<String>) -> index::Exclusions {
+  index::Exclusions {
+    closed: closed.into_iter().map(PathBuf::from).collect(),
+    ..index::Exclusions::default()
+  }
+}
+
 /// How far a search inside files got.
 #[derive(Debug, Clone, Copy, uniffi::Record)]
 pub struct ContentProgress {
@@ -692,6 +808,27 @@ impl Store {
 
   pub fn set_hidden_columns(&self, columns: Vec<String>) -> Result<(), FuretError> {
     Ok(self.lock().set_hidden_columns(&columns)?)
+  }
+
+  /// Which of the `protected` folders (Desktop, Documents...) macOS already asked about for
+  /// Furet: recorded as such, or holding a folder Furet opened.
+  pub fn asked_folders(&self, protected: Vec<String>) -> Result<Vec<String>, FuretError> {
+    let store = self.lock();
+    let asked = store.asked_folders()?;
+    let visits = store.visits()?;
+    Ok(
+      protected
+        .into_iter()
+        .filter(|folder| {
+          let folder = Path::new(folder);
+          asked.iter().any(|a| a == folder) || visits.iter().any(|v| v.path.starts_with(folder))
+        })
+        .collect(),
+    )
+  }
+
+  pub fn add_asked_folder(&self, dir: String) -> Result<(), FuretError> {
+    Ok(self.lock().add_asked_folder(Path::new(&dir))?)
   }
 
   pub fn default_sort(&self) -> Result<FolderSort, FuretError> {
@@ -1362,6 +1499,27 @@ mod tests {
     assert_eq!(results.listing.dir(), dir.path().to_string_lossy());
     let by_size = results.listing.sorted(SortKey::Size, false);
     assert_eq!(names(&by_size), ["A9.md", "a10.md"]);
+  }
+  #[test]
+  fn index_results_match_a_search() {
+    let (dir, _) = listing();
+    fs::create_dir(dir.path().join("Documents")).unwrap();
+    fs::write(dir.path().join("Documents/a1.md"), "").unwrap();
+    let root = dir.path().to_string_lossy().into_owned();
+    let closed = vec![format!("{root}/Documents")];
+    let index = FileIndex::build(vec![root.clone()], closed.clone()).unwrap();
+    index.watch().unwrap();
+    assert!(index.wait_caught_up(5000));
+    assert!(!index.covers(root.clone()));
+    assert!(index.covers(format!("{root}/zdir")));
+    let results = index.results_everywhere("a.md".into(), 10);
+    assert_eq!(results.total, 2);
+    assert_eq!(names(&results.listing), ["A9.md", "a10.md"]);
+    let file = format!("{root}/zdir/index.bin");
+    assert!(index.save(file.clone()).unwrap() > 0);
+    let loaded = FileIndex::load(file.clone(), vec![root.clone()], closed).unwrap();
+    assert_eq!(loaded.items(), index.items());
+    assert!(FileIndex::load(file, vec![root], Vec::new()).is_err());
   }
 
   #[test]

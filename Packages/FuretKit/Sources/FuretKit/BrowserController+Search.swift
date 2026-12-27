@@ -12,6 +12,8 @@ final class SearchSession {
   let scope: String
   let showHidden: Bool
   private(set) var core: Search?
+  /// What names are matched against instead of a walk, when it covers the scope.
+  let index: FileIndex?
   /// The items with the query's tags, while it has some.
   var tagSearch: TagSearch?
   /// Empty: the field is in use but the table shows the folder.
@@ -30,9 +32,10 @@ final class SearchSession {
 
   var showsResults: Bool { !query.isEmpty }
 
-  init(scope: String, showHidden: Bool) {
+  init(scope: String, showHidden: Bool, index: FileIndex? = nil) {
     self.scope = scope
     self.showHidden = showHidden
+    self.index = showHidden ? nil : index
   }
 
   /// The walk, started now if it has not yet.
@@ -187,7 +190,8 @@ extension BrowserController: NSSearchFieldDelegate {
       session = search
     } else {
       guard listing != nil else { return }
-      session = SearchSession(scope: currentDirectory, showHidden: showHidden)
+      session = SearchSession(
+        scope: currentDirectory, showHidden: showHidden, index: indexer?.covering(currentDirectory))
       search = session
     }
     if !session.showsResults {
@@ -202,13 +206,15 @@ extension BrowserController: NSSearchFieldDelegate {
     if tags.isEmpty {
       session.tagSearch?.stop()
       session.tagSearch = nil
-      do {
-        _ = try session.walk()
-      } catch {
-        showError(FileOperations.message(error))
-        return
+      if session.index == nil {
+        do {
+          _ = try session.walk()
+        } catch {
+          showError(FileOperations.message(error))
+          return
+        }
+        watch(session)
       }
-      watch(session)
     } else if session.tagSearch?.tags != tags {
       session.tagSearch?.stop()
       let tagSearch = TagSearch(tags: tags, scope: session.scope)
@@ -262,8 +268,8 @@ extension BrowserController: NSSearchFieldDelegate {
   func refreshResults(select: [String]? = nil, scrollToTop: Bool = false) async {
     guard let session = search, session.showsResults else { return }
     session.generation += 1
-    let (generation, query, sort, core, limit) = (
-      session.generation, session.query, session.sort, session.core, Self.resultLimit
+    let (generation, query, sort, core, index, limit) = (
+      session.generation, session.query, session.sort, session.core, session.index, Self.resultLimit
     )
     let (mode, contents, scope, showHidden) = (session.mode, session.contents, session.scope, session.showHidden)
     let tagged = session.tagSearch?.paths
@@ -273,7 +279,9 @@ extension BrowserController: NSSearchFieldDelegate {
         switch (mode, tagged) {
         case (.names, let tagged?):
           rankPaths(root: scope, paths: tagged, query: TagQuery(query).text, limit: limit, showHidden: showHidden)
-        case (.names, nil): core?.results(query: query, limit: limit) ?? none()
+        case (.names, nil):
+          index?.results(folder: scope, query: query, limit: limit) ?? core?.results(query: query, limit: limit)
+            ?? none()
         case (.contents, _): contents?.results(limit: limit) ?? none()
         }
       let listing = sort.map { results.listing.sorted(key: $0.key, ascending: $0.ascending) } ?? results.listing
@@ -363,6 +371,7 @@ extension BrowserController: NSSearchFieldDelegate {
         self.updateStatus()
         if session.isDone {
           session.poll = nil
+          if session.core != nil { self.indexer?.didRead(session.scope, walked: true) }
           return
         }
       }

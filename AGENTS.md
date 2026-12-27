@@ -6,7 +6,7 @@
 - `crates/furet-ffi`: its UniFFI surface for Swift. Listings stay in Rust and are immutable (a sort returns a new one sharing the entries), so the UI sorts off the main thread and pulls only the rows it shows.
 - `Packages/FuretKit`: local package with the AppKit UI (`FuretKit`), the generated bindings (`FuretCore`), the core as a binary target (`FuretFFI`) and the tests (`FuretKitTests`, Swift Testing, also run by the Furet scheme).
 - `Apps/macOS`: thin app target: creates the `AppController` and, in Release builds only, Sparkle's updater.
-- State lives in `~/Library/Application Support/<bundle id>/state.sqlite`.
+- State lives in `~/Library/Application Support/<bundle id>/state.sqlite`, the file index of home next to it (`index.bin`). The index never enters Desktop, Documents or Downloads before Furet read them once for the user (opened, or walked by a search), so macOS never asks because of it.
 - `brand`: the logo and the app icon (`Apps/macOS/Furet.icon`), all drawn by `brand/make.py`; usage in `brand/README.md`.
 - `website`: furet.app, Astro and Tailwind, its own pnpm project. The home page's demo searches a made-up folder (`demo-tree.ts`) with a port of the app's ranking (`fuzzy.ts`): keep it in step with `fuzzy.rs` and `search.rs`. The download link and the changelog come from GitHub's releases at build time, so redeploy the site after each release. Dev server: `portcall up website` (:5195). Deployed by `.github/workflows/website-deploy.yml` (Docker image, Dokploy).
 
@@ -49,9 +49,10 @@ Furet Pro is sold through Polar: its license-key API is public, so the app holds
 
 - `FURET_DIR=<dir>`: opens only that folder instead of the windows of last time.
 - `FURET_BENCH=1`: scrolls 1200 frames, sorts by each key, prints `BENCH` lines and quits; `FURET_BENCH=sort` only sorts, for Instruments.
-- `FURET_SEARCH=<query>`: types a search once the walk is done; with `FURET_BENCH=1`, prints keystroke timings.
+- `FURET_SEARCH=<query>`: types a search once the walk (or the index) is ready; with `FURET_BENCH=1`, prints keystroke timings.
 - `FURET_SNAPSHOT=<png>`: captures the window and quits.
-- `FURET_STATE=<file>|memory`: another state file, or none.
+- `FURET_STATE=<file>|memory`: another state file, or none. The file index is saved next to it (`index.bin`), and only with it.
+- `FURET_INDEX=0|1`: name searches under home through the file index (`FileIndexer.swift`), or always by walking. On by default, except for benchmarks and snapshots without `FURET_SEARCH`.
 - `FURET_CONTROL=<socket>`: the control socket `scripts/run.sh` sets (Debug builds only).
 
 Bench and snapshot runs use an in-memory store, so they never change what is remembered.

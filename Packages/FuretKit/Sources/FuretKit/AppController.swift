@@ -6,6 +6,8 @@ public final class AppController: NSObject, NSApplicationDelegate, NSMenuItemVal
   let options: LaunchOptions
   let store: Store
   let pro: ProController
+  /// Name searches under home match against it; nil with `FURET_INDEX=0`.
+  let indexer: FileIndexer?
   private(set) var windows: [BrowserWindowController] = []
   private var savePending = false
   /// Quitting: windows closing now must not empty the saved session.
@@ -24,6 +26,7 @@ public final class AppController: NSObject, NSApplicationDelegate, NSMenuItemVal
     self.options = options
     self.store = store
     pro = ProController(store: store)
+    indexer = options.index ? FileIndexer(store: store, snapshot: options.indexFile) : nil
     super.init()
   }
 
@@ -33,6 +36,7 @@ public final class AppController: NSObject, NSApplicationDelegate, NSMenuItemVal
       startControl()
     #endif
     launch()
+    indexer?.start()
     NSApp.activate()
     pro.recordUse()
     Task { await pro.validateIfNeeded() }
@@ -70,6 +74,7 @@ public final class AppController: NSObject, NSApplicationDelegate, NSMenuItemVal
 
   public func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
     saveSession()
+    indexer?.saveNow()
     terminating = true
     return .terminateNow
   }

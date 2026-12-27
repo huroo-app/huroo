@@ -155,6 +155,7 @@ impl Index {
       .exclusions
       .paths
       .iter()
+      .chain(&self.exclusions.closed)
       .filter(|p| roots.iter().any(|r| p.starts_with(r)))
       .take(MAX_EXCLUSIONS)
       .map(PathBuf::as_path)
