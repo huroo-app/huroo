@@ -63,6 +63,11 @@ impl Pattern {
 }
 
 impl Atom {
+  /// Its folded characters.
+  pub(crate) fn units(&self) -> &[u32] {
+    &self.units
+  }
+
   /// Whether `text` folds to exactly this atom.
   pub fn equals(&self, text: &str) -> bool {
     text
@@ -123,6 +128,12 @@ pub fn fold(c: char) -> Option<char> {
     }
     _ => c.to_lowercase().next(),
   }
+}
+
+/// The most an atom of `len` chars can score anywhere: every char matched at the best word start.
+pub(crate) fn upper_bound(len: usize) -> i32 {
+  let len = len as i32;
+  SCORE_MATCH * len + BONUS_BOUNDARY_WHITE * (len + BONUS_FIRST_CHAR_MULTIPLIER - 1)
 }
 
 /// Scores one atom against `text`; None when its characters don't all appear in order.

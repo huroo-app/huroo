@@ -9,6 +9,7 @@ pub mod contents;
 mod copyfile;
 pub mod folder_sizes;
 pub mod fuzzy;
+pub mod index;
 pub mod jump;
 pub mod license;
 pub mod ops;

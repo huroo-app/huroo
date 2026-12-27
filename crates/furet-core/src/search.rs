@@ -15,14 +15,15 @@ use std::sync::{Arc, Condvar, Mutex, MutexGuard, RwLock};
 use std::thread;
 
 use crate::fuzzy::{self, Atom, Pattern};
+use crate::index::Exclusions;
 
 /// Bonus for an atom found in the name rather than only in the folders above it.
-const NAME_BONUS: i32 = 32;
+pub(crate) const NAME_BONUS: i32 = 32;
 /// Bonus for a name, extension aside, equal to an atom.
 const EXACT_NAME_BONUS: i32 = 24;
 
 /// Build output and dependencies: searched, but ranked after everything else.
-const NOISE: &[&str] = &[
+pub(crate) const NOISE: &[&str] = &[
   "node_modules",
   "target",
   "build",
@@ -133,6 +134,8 @@ pub(crate) struct Shared {
   options: Options,
   /// Folders on other volumes are found but not searched into, like `find -xdev`.
   device: Option<u64>,
+  /// What to leave out entirely, like the index does.
+  exclusions: Option<Exclusions>,
 }
 
 /// A search under one folder. The walk stops when this is dropped.
@@ -163,6 +166,15 @@ struct Scratch {
 
 impl Search {
   pub fn start(root: &Path, options: Options) -> io::Result<Self> {
+    Self::start_with(root, options, None)
+  }
+
+  /// A search that leaves out what `exclusions` names, so it finds what an `Index` holds.
+  pub fn start_excluding(root: &Path, options: Options, exclusions: Exclusions) -> io::Result<Self> {
+    Self::start_with(root, options, Some(exclusions))
+  }
+
+  fn start_with(root: &Path, options: Options, exclusions: Option<Exclusions>) -> io::Result<Self> {
     let metadata = fs::metadata(root)?;
     if !metadata.is_dir() {
       return Err(io::Error::new(io::ErrorKind::NotADirectory, "not a folder"));
@@ -181,6 +193,7 @@ impl Search {
       cancelled: AtomicBool::new(false),
       options,
       device: device(&metadata),
+      exclusions,
     });
     let workers = thread::available_parallelism().map_or(4, |n| n.get()).min(8);
     for _ in 0..workers {
@@ -437,15 +450,18 @@ pub(crate) fn positions(path: &str, name_at: usize, pattern: &Pattern) -> Vec<us
   found
 }
 
-/// One atom's score, and whether it matched in the name rather than across the whole path.
-fn score_atom(path: &str, name_at: usize, atom: &Atom, several: bool) -> Option<(i32, bool)> {
-  let name = &path[name_at..];
+/// One atom's score in an item's name alone, bonuses included.
+pub(crate) fn name_score(name: &str, atom: &Atom) -> Option<i32> {
   let stem = match name.rfind('.') {
     Some(dot) if dot > 0 => &name[..dot],
     _ => name,
   };
-  let in_name =
-    fuzzy::score(name, atom).map(|score| score + NAME_BONUS + if atom.equals(stem) { EXACT_NAME_BONUS } else { 0 });
+  fuzzy::score(name, atom).map(|score| score + NAME_BONUS + if atom.equals(stem) { EXACT_NAME_BONUS } else { 0 })
+}
+
+/// One atom's score, and whether it matched in the name rather than across the whole path.
+fn score_atom(path: &str, name_at: usize, atom: &Atom, several: bool) -> Option<(i32, bool)> {
+  let in_name = name_score(&path[name_at..], atom);
   // With several words, a folder named like one ("furet store") counts like a name that
   // matches. Alone, the word finds the folder itself, not everything in it.
   let named_folder = several && path[..name_at].split('/').any(|folder| atom.equals(folder));
@@ -515,6 +531,9 @@ fn list(job: &Job, shared: &Shared) -> (Vec<Candidate>, Vec<Job>) {
     if !shared.options.show_hidden && name.starts_with('.') {
       continue;
     }
+    if shared.exclusions.as_ref().is_some_and(|e| e.excludes(&job.dir, &name)) {
+      continue;
+    }
     let relative = if job.relative.is_empty() {
       name.clone()
     } else {
@@ -555,21 +574,25 @@ fn is_data_volume(parent: &Path, name: &str) -> bool {
 }
 
 #[cfg(unix)]
-fn device(metadata: &fs::Metadata) -> Option<u64> {
+pub(crate) fn device(metadata: &fs::Metadata) -> Option<u64> {
   use std::os::unix::fs::MetadataExt;
   Some(metadata.dev())
 }
 
 #[cfg(not(unix))]
-fn device(_: &fs::Metadata) -> Option<u64> {
+pub(crate) fn device(_: &fs::Metadata) -> Option<u64> {
   None
 }
 
-fn same_device(entry: &fs::DirEntry, shared: &Shared) -> bool {
-  match shared.device {
+pub(crate) fn same_device_as(entry: &fs::DirEntry, root: Option<u64>) -> bool {
+  match root {
     Some(root) => entry.metadata().is_ok_and(|m| device(&m) == Some(root)),
     None => true,
   }
+}
+
+fn same_device(entry: &fs::DirEntry, shared: &Shared) -> bool {
+  same_device_as(entry, shared.device)
 }
 
 #[cfg(test)]
