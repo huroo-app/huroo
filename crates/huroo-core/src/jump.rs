@@ -65,6 +65,40 @@ pub fn rank(query: &str, candidates: Vec<Candidate>) -> Vec<PathBuf> {
   scored.into_iter().map(|(_, path)| path).collect()
 }
 
+/// Quick Open's order: the index's `matches` (best first) and the `known` items opened or visited
+/// that match `query` too, by how well they match plus their frecency, as in Go to Folder. Paths
+/// under `home` are scored from there, as the index scores them; equal ones keep the index's order.
+pub fn boost(query: &str, home: &Path, matches: Vec<PathBuf>, known: Vec<Candidate>) -> Vec<PathBuf> {
+  let pattern = Pattern::new(query);
+  let score = |path: &Path| {
+    let text = path.strip_prefix(home).unwrap_or(path).to_string_lossy();
+    let name_at = text.trim_end_matches('/').rfind('/').map_or(0, |slash| slash + 1);
+    search::score(&text, name_at, &pattern)
+  };
+  let mut frecencies: HashMap<PathBuf, f64> = HashMap::new();
+  for Candidate { path, frecency } in known {
+    let kept = frecencies.entry(path).or_insert(frecency);
+    *kept = kept.max(frecency);
+  }
+  let boosted = |path: &PathBuf, matched: i32, frecencies: &HashMap<PathBuf, f64>| {
+    f64::from(matched) + FRECENCY_WEIGHT * (1.0 + frecencies.get(path).copied().unwrap_or(0.0)).log2()
+  };
+  let mut scored: Vec<(f64, usize, PathBuf)> = Vec::with_capacity(matches.len());
+  for (position, path) in matches.into_iter().enumerate() {
+    // The index found it: a score missing here only means scored apart from the index's.
+    let matched = score(&path).unwrap_or(0);
+    scored.push((boosted(&path, matched, &frecencies), position, path));
+  }
+  let found: std::collections::HashSet<PathBuf> = scored.iter().map(|(_, _, path)| path.clone()).collect();
+  for path in frecencies.keys().filter(|path| !found.contains(*path)) {
+    if let Some(matched) = score(path) {
+      scored.push((boosted(path, matched, &frecencies), usize::MAX, path.clone()));
+    }
+  }
+  scored.sort_by(|a, b| b.0.total_cmp(&a.0).then(a.1.cmp(&b.1)).then_with(|| a.2.cmp(&b.2)));
+  scored.into_iter().map(|(_, _, path)| path).collect()
+}
+
 /// Completes `query` typed as a path (it starts with "/" or "~"): the folder itself when it
 /// exists, then the subfolders of its parent whose name matches the last component, best first.
 /// None when `query` is not a path.
@@ -157,6 +191,39 @@ pub fn subfolders(dir: &Path, show_hidden: bool) -> Vec<(String, PathBuf)> {
 #[cfg(test)]
 mod tests {
   use super::*;
+
+  #[test]
+  fn quick_open_moves_up_what_was_opened_often() {
+    let home = Path::new("/h");
+    let matches = vec![PathBuf::from("/h/a/report-1.pdf"), PathBuf::from("/h/b/report-2.pdf")];
+    // Equal matches: the one opened often comes first.
+    let known = candidates(&[("/h/b/report-2.pdf", frecency(10, 0, 0))]);
+    assert_eq!(
+      boost("report", home, matches.clone(), known),
+      [PathBuf::from("/h/b/report-2.pdf"), PathBuf::from("/h/a/report-1.pdf")]
+    );
+    // Without frecency, the index's order stays.
+    assert_eq!(boost("report", home, matches.clone(), vec![]), matches);
+  }
+
+  #[test]
+  fn quick_open_adds_known_items_beyond_the_index_list() {
+    let home = Path::new("/h");
+    let known = candidates(&[("/h/old/report-2019.pdf", 1.0), ("/h/notes.txt", 100.0)]);
+    let found = boost("report", home, vec![PathBuf::from("/h/report.pdf")], known);
+    // A known item that matches joins the list; one that doesn't stays out.
+    assert!(found.contains(&PathBuf::from("/h/old/report-2019.pdf")));
+    assert!(!found.contains(&PathBuf::from("/h/notes.txt")));
+    assert_eq!(found[0], PathBuf::from("/h/report.pdf"));
+  }
+
+  #[test]
+  fn quick_open_frecency_never_beats_a_much_better_match() {
+    let home = Path::new("/h");
+    let matches = vec![PathBuf::from("/h/report.pdf"), PathBuf::from("/h/r/e/p/o/r/t.txt")];
+    let known = candidates(&[("/h/r/e/p/o/r/t.txt", frecency(1, 0, 0))]);
+    assert_eq!(boost("report", home, matches.clone(), known)[0], matches[0]);
+  }
 
   fn candidates(list: &[(&str, f64)]) -> Vec<Candidate> {
     list

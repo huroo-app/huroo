@@ -86,10 +86,11 @@ extension BrowserController: NSMenuDelegate, NSTextFieldDelegate, NSUserInterfac
       Task { await navigate(to: entry.path) }
       return
     }
-    for entry in entries {
-      if Format.isFolder(entry) { continue }
-      NSWorkspace.shared.open(URL(fileURLWithPath: entry.path))
-    }
+    let files = entries.filter { !Format.isFolder($0) }.map(\.path)
+    for file in files { NSWorkspace.shared.open(URL(fileURLWithPath: file)) }
+    // Quick Open moves up what is opened often.
+    let store = store
+    Task.detached { for file in files { try? store.recordOpened(path: file) } }
   }
 
   @objc func openWith(_ sender: NSMenuItem) {

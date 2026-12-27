@@ -12,11 +12,11 @@ use crate::{Sort, SortDirection, SortKey};
 
 pub use rusqlite::Error;
 
-const SCHEMA_VERSION: i32 = 6;
+const SCHEMA_VERSION: i32 = 7;
 /// Visited folders kept; the least recent go first.
 const MAX_VISITS: i64 = 2000;
-/// Items opened from Quick Open kept; the least recent go first.
-const MAX_OPENED: i64 = 50;
+/// Files and folders opened kept; the least recent go first.
+const MAX_OPENED: i64 = 500;
 
 /// A folder opened `count` times, last at `last` (seconds since the Unix epoch).
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -124,6 +124,9 @@ impl Store {
     }
     if version < 6 {
       conn.execute_batch("CREATE TABLE opened (path TEXT PRIMARY KEY, last INTEGER NOT NULL) WITHOUT ROWID;")?;
+    }
+    if version < 7 {
+      conn.execute_batch("ALTER TABLE opened ADD COLUMN count INTEGER NOT NULL DEFAULT 1;")?;
     }
     conn.pragma_update(None, "user_version", SCHEMA_VERSION)?;
     let downloads = std::env::home_dir().map(|home| normalize(&home.join("Downloads")));
@@ -324,10 +327,11 @@ impl Store {
     Ok(())
   }
 
-  /// An item opened from Quick Open at `now`.
+  /// One more opening of `path` at `now`, from Quick Open or a file from the browser.
   pub fn record_opened(&self, path: &Path, now: i64) -> Result<(), Error> {
     self.conn.execute(
-      "INSERT INTO opened (path, last) VALUES (?1, ?2) ON CONFLICT (path) DO UPDATE SET last = excluded.last",
+      "INSERT INTO opened (path, count, last) VALUES (?1, 1, ?2)
+       ON CONFLICT (path) DO UPDATE SET count = count + 1, last = excluded.last",
       params![normalize(path), now],
     )?;
     self.conn.execute(
@@ -339,12 +343,18 @@ impl Store {
     Ok(())
   }
 
-  /// The items opened from Quick Open, the latest first, with when.
-  pub fn opened(&self) -> Result<Vec<(PathBuf, i64)>, Error> {
+  /// The items opened, the latest first, with how often and when.
+  pub fn opened(&self) -> Result<Vec<Visit>, Error> {
     let mut statement = self
       .conn
-      .prepare_cached("SELECT path, last FROM opened ORDER BY last DESC, path")?;
-    let rows = statement.query_map([], |row| Ok((PathBuf::from(row.get::<_, String>(0)?), row.get(1)?)))?;
+      .prepare_cached("SELECT path, count, last FROM opened ORDER BY last DESC, path")?;
+    let rows = statement.query_map([], |row| {
+      Ok(Visit {
+        path: PathBuf::from(row.get::<_, String>(0)?),
+        count: row.get(1)?,
+        last: row.get(2)?,
+      })
+    })?;
     rows.collect()
   }
 
@@ -620,9 +630,14 @@ mod tests {
     store.record_opened(Path::new("/a/report.pdf"), 10).unwrap();
     store.record_opened(Path::new("/a/b/"), 20).unwrap();
     store.record_opened(Path::new("/a/report.pdf"), 30).unwrap();
+    let visit = |path: &str, count, last| Visit {
+      path: PathBuf::from(path),
+      count,
+      last,
+    };
     assert_eq!(
       store.opened().unwrap(),
-      [(PathBuf::from("/a/report.pdf"), 30), (PathBuf::from("/a/b"), 20)]
+      [visit("/a/report.pdf", 2, 30), visit("/a/b", 1, 20)]
     );
     store.forget_opened(Path::new("/a/report.pdf")).unwrap();
     for i in 0..MAX_OPENED + 5 {
@@ -630,7 +645,23 @@ mod tests {
     }
     let opened = store.opened().unwrap();
     assert_eq!(opened.len() as i64, MAX_OPENED);
-    assert_eq!(opened[0].0, PathBuf::from(format!("/x/{}", MAX_OPENED + 4)));
+    assert_eq!(opened[0].path, PathBuf::from(format!("/x/{}", MAX_OPENED + 4)));
+  }
+
+  #[test]
+  fn counts_the_openings_of_items_kept_from_version_6() {
+    let conn = Connection::open_in_memory().unwrap();
+    conn
+      .execute_batch(
+        "CREATE TABLE opened (path TEXT PRIMARY KEY, last INTEGER NOT NULL) WITHOUT ROWID;
+         INSERT INTO opened VALUES ('/a/report.pdf', 10);
+         PRAGMA user_version = 6;",
+      )
+      .unwrap();
+    // The older tables are missing here, as in no real store: only the new step must run.
+    let store = Store::with(conn).unwrap();
+    store.record_opened(Path::new("/a/report.pdf"), 20).unwrap();
+    assert_eq!(store.opened().unwrap()[0].count, 2);
   }
 
   #[test]

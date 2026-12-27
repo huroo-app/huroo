@@ -663,6 +663,32 @@ impl IndexSearcher {
       self.index.matches_with(&mut searcher, None, &query, limit as usize),
     )
   }
+
+  /// Quick Open's results: the index's best matches and the items opened or folders visited that
+  /// match, moved up by frecency (`jump::boost`). Gone items drop out of the listing.
+  pub fn quick_open(&self, query: String, limit: u32, home: String, store: Arc<Store>) -> SearchResults {
+    let matches = {
+      let mut searcher = self.searcher.lock().unwrap_or_else(|e| e.into_inner());
+      self.index.matches_with(&mut searcher, None, &query, limit as usize)
+    };
+    let now = now();
+    let known: Vec<jump::Candidate> = {
+      let store = store.lock();
+      let visits = store.visits().unwrap_or_default().into_iter();
+      visits
+        .chain(store.opened().unwrap_or_default())
+        .map(|item| jump::Candidate {
+          frecency: jump::frecency(item.count, item.last, now),
+          path: item.path,
+        })
+        .collect()
+    };
+    let total = matches.total;
+    let mut paths = jump::boost(&query, Path::new(&home), matches.paths, known);
+    paths.truncate(limit as usize);
+    let total = total.max(paths.len());
+    SearchResults::new(Path::new("/"), search::Matches { paths, total })
+  }
 }
 
 impl FileIndex {
@@ -935,26 +961,26 @@ impl Store {
     Ok(self.lock().record_visit(Path::new(&dir), now())?)
   }
 
-  /// An item opened from Quick Open now.
+  /// An item opened now, from Quick Open or a file from the browser.
   pub fn record_opened(&self, path: String) -> Result<(), HurooError> {
     Ok(self.lock().record_opened(Path::new(&path), now())?)
   }
 
-  /// Items opened from Quick Open, the latest first; the ones gone are forgotten.
+  /// Items opened, the latest first; the ones gone are forgotten.
   pub fn opened(&self, limit: u32) -> Vec<OpenedItem> {
     let store = self.lock();
     let mut items = Vec::new();
-    for (path, last) in store.opened().unwrap_or_default() {
+    for opened in store.opened().unwrap_or_default() {
       if items.len() == limit as usize {
         break;
       }
-      if path.symlink_metadata().is_err() {
-        let _ = store.forget_opened(&path);
+      if opened.path.symlink_metadata().is_err() {
+        let _ = store.forget_opened(&opened.path);
         continue;
       }
       items.push(OpenedItem {
-        path: path.to_string_lossy().into_owned(),
-        opened: last,
+        path: opened.path.to_string_lossy().into_owned(),
+        opened: opened.last,
       });
     }
     items
@@ -1652,6 +1678,30 @@ mod tests {
     let loaded = FileIndex::load(file.clone(), vec![root.clone()], closed).unwrap();
     assert_eq!(loaded.items(), index.items());
     assert!(FileIndex::load(file, vec![root], Vec::new()).is_err());
+  }
+
+  #[test]
+  fn quick_open_moves_up_what_was_opened() {
+    let (dir, _) = listing();
+    let root = dir.path().to_string_lossy().into_owned();
+    let index = FileIndex::build(vec![root.clone()], vec![]).unwrap();
+    let searcher = index.searcher();
+    let store = Store::in_memory().unwrap();
+    let first = |store: &Arc<Store>| {
+      names(
+        &searcher
+          .quick_open("a.md".into(), 10, root.clone(), store.clone())
+          .listing,
+      )
+    };
+    assert_eq!(first(&store), ["A9.md", "a10.md"]);
+    for _ in 0..5 {
+      store.record_opened(format!("{root}/a10.md")).unwrap();
+    }
+    assert_eq!(first(&store), ["a10.md", "A9.md"]);
+    // A file gone since it was opened drops out.
+    fs::remove_file(dir.path().join("a10.md")).unwrap();
+    assert_eq!(first(&store), ["A9.md"]);
   }
 
   #[test]

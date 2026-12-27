@@ -314,9 +314,9 @@ final class QuickOpenController: NSWindowController, NSWindowDelegate, NSTextFie
       total = found.count
       empty = String(localized: "Type to find files and folders in your home folder", bundle: .module)
     } else if let searcher = currentSearcher() {
-      let limit = Self.limit
+      let (store, home, limit) = (store, AppController.home, Self.limit)
       let (rows, matched) = await Task.detached {
-        let results = searcher.resultsEverywhere(query: query, limit: limit)
+        let results = searcher.quickOpen(query: query, limit: limit, home: home, store: store)
         let listing = results.listing
         let rows = (0..<listing.len()).compactMap { listing.row(index: $0) }.map { row in
           (row, matchPositions(path: row.path, query: query).map(Int.init))
@@ -365,7 +365,7 @@ final class QuickOpenController: NSWindowController, NSWindowDelegate, NSTextFie
     return searcher?.searcher
   }
 
-  /// Items opened from Quick Open and folders visited in Huroo, the latest first; home left out.
+  /// Items opened and folders visited in Huroo, the latest first; home left out.
   nonisolated static func recents(store: Store, home: String, limit: UInt32) -> [QuickOpenItem] {
     var items: [QuickOpenItem] = []
     for item in store.opened(limit: limit) {
