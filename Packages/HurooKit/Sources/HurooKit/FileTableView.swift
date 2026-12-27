@@ -10,6 +10,7 @@ nonisolated enum KeyCode {
   static let right: UInt16 = 124
   static let down: UInt16 = 125
   static let up: UInt16 = 126
+  static let escape: UInt16 = 53
 }
 
 /// Keys the menus don't carry; ⌘ shortcuts come from the main menu.

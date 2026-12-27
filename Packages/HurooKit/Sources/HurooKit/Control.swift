@@ -1,5 +1,6 @@
 #if DEBUG
   import AppKit
+  import Quartz
   import HurooCore
 
   /// Debug builds only: with `HUROO_CONTROL=<socket>`, `scripts/huroo` drives the running app and
@@ -84,6 +85,8 @@
       key <combo>            sends a key: cmd+t, cmd+shift+g, down, return, escape, tab, space, delete
       type <text>            types text where the focus is
       wait [seconds]         until reloads and searches settle (default 5)
+      quickopen [query]      shows Quick Open (without its shortcut), types [query] in it ("" empties it),
+                             and returns its state as JSON: rows, selection, message, notice
       index [query]          the file index as JSON: ready, items, protected folders not entered yet;
                              with a query, its 20 best matches in all it holds
       size <width> <height>  resizes the current window, its top left corner kept
@@ -175,6 +178,13 @@
         return "ok"
       case "index":
         return try indexState(query: argument)
+      case "quickopen":
+        if !quickOpen.isShown { quickOpen.show(updating: false) }
+        if !argument.isEmpty { quickOpen.field.stringValue = argument == "\"\"" ? "" : argument }
+        await quickOpen.update()
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes]
+        return String(decoding: try encoder.encode(quickOpenState()), as: UTF8.self)
       case "wait":
         await settle(timeout: .seconds(Double(argument) ?? 5))
         return "ok"
@@ -248,6 +258,31 @@
       /// Titles of the other visible windows, front to back: Get Info...
       var others: [String]
       var windows: [Window]
+      /// Quick Open's query while it shows.
+      var quickOpen: String?
+      /// What the Quick Look panel shows, while it shows.
+      var quickLook: String?
+    }
+
+    private struct QuickOpenState: Encodable {
+      var shown: Bool
+      var key: Bool
+      var query: String
+      var rows: [String]
+      var selected: Int
+      var message: String
+      var notice: String
+      var shortcut: String?
+      var shortcutRegistered: Bool
+    }
+
+    private func quickOpenState() -> QuickOpenState {
+      let panel = quickOpen
+      return QuickOpenState(
+        shown: panel.isShown, key: panel.window?.isKeyWindow == true, query: panel.field.stringValue,
+        rows: panel.items.map { $0.path + ($0.isFolder ? "/" : "") }, selected: panel.table.selectedRow,
+        message: panel.message.stringValue, notice: panel.notice.stringValue,
+        shortcut: quickOpenShortcut?.display, shortcutRegistered: quickOpenHotKey != nil)
     }
 
     private struct IndexState: Encodable {
@@ -265,7 +300,7 @@
         ready: index != nil,
         items: index?.items() ?? 0,
         closed: indexer.closed,
-        coversHome: indexer.covering(Self.home) != nil,
+        coversHome: indexer.searching(Self.home).index != nil,
         matches: query.isEmpty
           ? nil
           : index.map { index in
@@ -338,7 +373,10 @@
             tabs: group.map(tabState),
             sheet: selected?.attachedSheet.map { Self.texts(in: $0.contentView) }
           )
-        }
+        },
+        quickOpen: quickOpen.isShown ? quickOpen.field.stringValue : nil,
+        quickLook: QLPreviewPanel.sharedPreviewPanelExists() && QLPreviewPanel.shared()?.isVisible == true
+          ? (QLPreviewPanel.shared()?.currentPreviewItem?.previewItemURL?.path ?? "") : nil
       )
     }
 

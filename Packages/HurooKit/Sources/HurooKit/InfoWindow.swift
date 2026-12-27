@@ -63,7 +63,7 @@ final class InfoWindowController: NSWindowController, NSWindowDelegate {
       .localizedTypeDescriptionKey, .creationDateKey, .contentModificationDateKey, .isDirectoryKey,
     ])
 
-    let icon = NSImageView(image: NSWorkspace.shared.icon(forFile: path))
+    let icon = NSImageView(image: Icons.icon(forPath: path))
     icon.imageScaling = .scaleProportionallyUpOrDown
     icon.widthAnchor.constraint(equalToConstant: 48).isActive = true
     icon.heightAnchor.constraint(equalToConstant: 48).isActive = true

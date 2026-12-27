@@ -64,6 +64,8 @@ final class BrowserController: NSViewController {
   let scrollView = NSScrollView()
   let pathControl = NSPathControl()
   let statusLabel = NSTextField(labelWithString: "")
+  /// Searches the protected folders a search left out.
+  let searchSkippedButton = NSButton()
   let transferStatus = TransferStatus()
 
   private(set) var listing: Listing?
@@ -189,8 +191,19 @@ final class BrowserController: NSViewController {
     statusLabel.setContentHuggingPriority(.required, for: .horizontal)
     transferStatus.jobs = { [weak self] in self?.operations.jobs ?? [] }
     transferStatus.stop = { [weak self] in self?.operations.cancelJobs() }
-    transferStatus.didShow = { [weak self] shown in self?.statusLabel.isHidden = shown }
-    bottomBar.setViews([pathControl, statusLabel, transferStatus], in: .leading)
+    searchSkippedButton.title = String(localized: "Search There Too", bundle: .module)
+    searchSkippedButton.bezelStyle = .inline
+    searchSkippedButton.controlSize = .small
+    searchSkippedButton.font = .systemFont(ofSize: NSFont.smallSystemFontSize)
+    searchSkippedButton.target = self
+    searchSkippedButton.action = #selector(searchSkippedFolders(_:))
+    searchSkippedButton.identifier = NSUserInterfaceItemIdentifier("searchSkipped")
+    searchSkippedButton.isHidden = true
+    transferStatus.didShow = { [weak self] shown in
+      self?.statusLabel.isHidden = shown
+      self?.updateStatus()
+    }
+    bottomBar.setViews([pathControl, statusLabel, searchSkippedButton, transferStatus], in: .leading)
     bottomBar.alphaValue = isActive ? 1 : 0.5
     bottomBar.edgeInsets = NSEdgeInsets(top: 3, left: 8, bottom: 4, right: 12)
     bottomBar.spacing = 12
@@ -255,11 +268,12 @@ final class BrowserController: NSViewController {
     table.draggingDestinationFeedbackStyle = .regular
   }
 
-  /// Opens `dir`; the launch window then runs the search, snapshot or benchmark asked for.
-  func start(at dir: String, launchTasks: Bool = false) {
+  /// Opens `dir`, with `select` selected; the launch window then runs the search, snapshot or
+  /// benchmark asked for.
+  func start(at dir: String, select: String? = nil, launchTasks: Bool = false) {
     startDirectory = dir
     Task {
-      await navigate(to: dir)
+      await navigate(to: dir, select: select)
       guard launchTasks else { return }
       if let query = options.search { await Bench.search(self, query, timed: options.bench != nil) }
       if let snapshot = options.snapshot { Snapshot.take(of: self, to: snapshot) }
@@ -621,6 +635,8 @@ final class BrowserController: NSViewController {
   // MARK: Status
 
   func updateStatus() {
+    searchSkippedButton.isHidden =
+      search.map { !$0.showsResults || $0.skipped.isEmpty || $0.tagSearch != nil } ?? true || !transferStatus.isHidden
     if let search, search.showsResults {
       statusLabel.stringValue = search.status(selected: table.numberOfSelectedRows)
       return

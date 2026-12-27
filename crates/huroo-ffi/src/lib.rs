@@ -399,6 +399,14 @@ pub struct FolderSuggestion {
   pub visited: Option<i64>,
 }
 
+/// An item opened from Quick Open.
+#[derive(Debug, Clone, uniffi::Record)]
+pub struct OpenedItem {
+  pub path: String,
+  /// Seconds since the Unix epoch.
+  pub opened: i64,
+}
+
 #[derive(Debug, Clone, Copy, uniffi::Record)]
 pub struct SearchProgress {
   pub found: u64,
@@ -419,12 +427,22 @@ pub struct Search(search::Search);
 
 #[uniffi::export]
 impl Search {
+  /// Walks `root`, keeping the `closed` folders as items without entering them.
   #[uniffi::constructor]
-  pub fn start(root: String, show_hidden: bool) -> Result<Arc<Self>, HurooError> {
-    Ok(Arc::new(Self(search::Search::start(
-      Path::new(&root),
-      search::Options { show_hidden },
-    )?)))
+  pub fn start(root: String, show_hidden: bool, closed: Vec<String>) -> Result<Arc<Self>, HurooError> {
+    let (root, options) = (Path::new(&root), search::Options { show_hidden });
+    let search = if closed.is_empty() {
+      search::Search::start(root, options)?
+    } else {
+      let exclusions = index::Exclusions {
+        paths: Vec::new(),
+        names: Vec::new(),
+        hidden: false,
+        closed: closed.into_iter().map(PathBuf::from).collect(),
+      };
+      search::Search::start_excluding(root, options, exclusions)?
+    };
+    Ok(Arc::new(Self(search)))
   }
 
   pub fn progress(&self) -> SearchProgress {
@@ -463,6 +481,13 @@ impl Search {
       root: self.0.root().to_path_buf(),
     }))
   }
+}
+
+/// The chars (Unicode scalars) of `path` that `query` matches, as indices: what results show
+/// in color.
+#[uniffi::export]
+pub fn match_positions(path: String, query: String) -> Vec<u32> {
+  search::highlight(&path, &query).into_iter().map(|i| i as u32).collect()
 }
 
 /// The `limit` best of `paths`, found by Spotlight, under `root` for `query`, ranked like a
@@ -576,6 +601,18 @@ impl FileIndex {
     self.index.covers(Path::new(&folder))
   }
 
+  /// The closed folders under `folder`, when `results(folder...)` finds what a search started
+  /// there would, minus the exclusions and what those folders hold.
+  pub fn closed_under(&self, folder: String) -> Option<Vec<String>> {
+    let closed = self.index.closed_under(Path::new(&folder))?;
+    Some(
+      closed
+        .into_iter()
+        .map(|path| path.to_string_lossy().into_owned())
+        .collect(),
+    )
+  }
+
   /// The `limit` best matches for `query` under `folder`, ranked like a search started there,
   /// read from disk now.
   pub fn results(&self, folder: String, query: String, limit: u32) -> SearchResults {
@@ -587,6 +624,44 @@ impl FileIndex {
   /// The `limit` best matches for `query` in all the index holds.
   pub fn results_everywhere(&self, query: String, limit: u32) -> SearchResults {
     SearchResults::new(Path::new("/"), self.index.matches(&query, limit as usize))
+  }
+
+  /// Queries of its own, narrowed from its last one.
+  pub fn searcher(&self) -> Arc<IndexSearcher> {
+    Arc::new(IndexSearcher {
+      index: Arc::clone(&self.index),
+      searcher: Mutex::default(),
+    })
+  }
+}
+
+/// A place that types queries into a `FileIndex` one keystroke at a time: each one narrows from
+/// its own last query, whatever the others run meanwhile. It keeps the index alive.
+#[derive(uniffi::Object)]
+pub struct IndexSearcher {
+  index: Arc<index::Index>,
+  searcher: Mutex<index::Searcher>,
+}
+
+#[uniffi::export]
+impl IndexSearcher {
+  /// `FileIndex::results`, narrowed.
+  pub fn results(&self, folder: String, query: String, limit: u32) -> SearchResults {
+    let folder = PathBuf::from(folder);
+    let mut searcher = self.searcher.lock().unwrap_or_else(|e| e.into_inner());
+    let matches = self
+      .index
+      .matches_with(&mut searcher, Some(&folder), &query, limit as usize);
+    SearchResults::new(&folder, matches)
+  }
+
+  /// `FileIndex::results_everywhere`, narrowed.
+  pub fn results_everywhere(&self, query: String, limit: u32) -> SearchResults {
+    let mut searcher = self.searcher.lock().unwrap_or_else(|e| e.into_inner());
+    SearchResults::new(
+      Path::new("/"),
+      self.index.matches_with(&mut searcher, None, &query, limit as usize),
+    )
   }
 }
 
@@ -858,6 +933,48 @@ impl Store {
   /// A folder opened: Go to Folder ranks it by frecency.
   pub fn record_visit(&self, dir: String) -> Result<(), HurooError> {
     Ok(self.lock().record_visit(Path::new(&dir), now())?)
+  }
+
+  /// An item opened from Quick Open now.
+  pub fn record_opened(&self, path: String) -> Result<(), HurooError> {
+    Ok(self.lock().record_opened(Path::new(&path), now())?)
+  }
+
+  /// Items opened from Quick Open, the latest first; the ones gone are forgotten.
+  pub fn opened(&self, limit: u32) -> Vec<OpenedItem> {
+    let store = self.lock();
+    let mut items = Vec::new();
+    for (path, last) in store.opened().unwrap_or_default() {
+      if items.len() == limit as usize {
+        break;
+      }
+      if path.symlink_metadata().is_err() {
+        let _ = store.forget_opened(&path);
+        continue;
+      }
+      items.push(OpenedItem {
+        path: path.to_string_lossy().into_owned(),
+        opened: last,
+      });
+    }
+    items
+  }
+
+  /// Quick Open's global shortcut as the app wrote it: empty when turned off, None by default.
+  pub fn quick_open_shortcut(&self) -> Result<Option<String>, HurooError> {
+    Ok(self.lock().quick_open_shortcut()?)
+  }
+
+  pub fn set_quick_open_shortcut(&self, shortcut: String) -> Result<(), HurooError> {
+    Ok(self.lock().set_quick_open_shortcut(&shortcut)?)
+  }
+
+  pub fn offered_login_item(&self) -> Result<bool, HurooError> {
+    Ok(self.lock().offered_login_item()?)
+  }
+
+  pub fn set_offered_login_item(&self) -> Result<(), HurooError> {
+    Ok(self.lock().set_offered_login_item()?)
   }
 
   /// Folders for Go to Folder, best first. A query typed as a path ("/", "~") completes it;
@@ -1490,7 +1607,7 @@ mod tests {
   #[test]
   fn search_results_are_a_ranked_listing() {
     let (dir, _) = listing();
-    let search = Search::start(dir.path().to_string_lossy().into_owned(), false).unwrap();
+    let search = Search::start(dir.path().to_string_lossy().into_owned(), false, vec![]).unwrap();
     search.wait();
     assert!(search.progress().done);
     let results = search.results("a.md".into(), 10);
@@ -1512,9 +1629,24 @@ mod tests {
     assert!(index.wait_caught_up(5000));
     assert!(!index.covers(root.clone()));
     assert!(index.covers(format!("{root}/zdir")));
+    assert_eq!(index.closed_under(root.clone()), Some(closed.clone()));
+    let walk = Search::start(root.clone(), false, closed.clone()).unwrap();
+    walk.wait();
+    let walked = names(&walk.results("a1".into(), 10).listing);
+    assert!(!walked.contains(&"a1.md".to_owned()));
+    assert_eq!(walked, names(&index.results(root.clone(), "a1".into(), 10).listing));
     let results = index.results_everywhere("a.md".into(), 10);
     assert_eq!(results.total, 2);
     assert_eq!(names(&results.listing), ["A9.md", "a10.md"]);
+    let searcher = index.searcher();
+    assert_eq!(
+      names(&searcher.results_everywhere("a.md".into(), 10).listing),
+      ["A9.md", "a10.md"]
+    );
+    assert_eq!(
+      names(&searcher.results(root.clone(), "a1".into(), 10).listing),
+      ["a10.md"]
+    );
     let file = format!("{root}/zdir/index.bin");
     assert!(index.save(file.clone()).unwrap() > 0);
     let loaded = FileIndex::load(file.clone(), vec![root.clone()], closed).unwrap();
@@ -1525,7 +1657,7 @@ mod tests {
   #[test]
   fn content_search_lists_the_files_containing_the_text() {
     let (dir, _) = listing();
-    let search = Search::start(dir.path().to_string_lossy().into_owned(), false).unwrap();
+    let search = Search::start(dir.path().to_string_lossy().into_owned(), false, vec![]).unwrap();
     let contents = search.search_contents("23".into(), None).unwrap();
     contents.wait();
     let results = contents.results(10);

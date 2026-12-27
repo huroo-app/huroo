@@ -62,6 +62,17 @@ final class HurooUITests: XCTestCase {
     XCTAssertTrue(files.staticTexts["deeper"].waitForExistence(timeout: 5))
   }
 
+  /// Huroo Dev's shortcut, from the keyboard like any other app would see it.
+  @MainActor func testTheGlobalShortcutShowsQuickOpen() {
+    app.typeKey(.space, modifierFlags: [.control, .shift, .command])
+    let field = app.textFields["quickOpen"]
+    XCTAssertTrue(field.waitForExistence(timeout: 5))
+
+    field.typeKey(.escape, modifierFlags: [])
+
+    XCTAssertTrue(field.waitForNonExistence(timeout: 5))
+  }
+
   @MainActor func testSearchFindsItemsDeepInsideTheFolder() {
     app.typeKey("f", modifierFlags: .command)
 

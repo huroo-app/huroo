@@ -12,9 +12,11 @@ use crate::{Sort, SortDirection, SortKey};
 
 pub use rusqlite::Error;
 
-const SCHEMA_VERSION: i32 = 5;
+const SCHEMA_VERSION: i32 = 6;
 /// Visited folders kept; the least recent go first.
 const MAX_VISITS: i64 = 2000;
+/// Items opened from Quick Open kept; the least recent go first.
+const MAX_OPENED: i64 = 50;
 
 /// A folder opened `count` times, last at `last` (seconds since the Unix epoch).
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -119,6 +121,9 @@ impl Store {
     }
     if version < 5 {
       conn.execute_batch("CREATE TABLE favorite (position INTEGER PRIMARY KEY, path TEXT NOT NULL);")?;
+    }
+    if version < 6 {
+      conn.execute_batch("CREATE TABLE opened (path TEXT PRIMARY KEY, last INTEGER NOT NULL) WITHOUT ROWID;")?;
     }
     conn.pragma_update(None, "user_version", SCHEMA_VERSION)?;
     let downloads = std::env::home_dir().map(|home| normalize(&home.join("Downloads")));
@@ -317,6 +322,68 @@ impl Store {
       .conn
       .execute("DELETE FROM visit WHERE path = ?1", [normalize(dir)])?;
     Ok(())
+  }
+
+  /// An item opened from Quick Open at `now`.
+  pub fn record_opened(&self, path: &Path, now: i64) -> Result<(), Error> {
+    self.conn.execute(
+      "INSERT INTO opened (path, last) VALUES (?1, ?2) ON CONFLICT (path) DO UPDATE SET last = excluded.last",
+      params![normalize(path), now],
+    )?;
+    self.conn.execute(
+      "DELETE FROM opened WHERE path IN (
+         SELECT path FROM opened ORDER BY last LIMIT max(0, (SELECT count(*) FROM opened) - ?1)
+       )",
+      [MAX_OPENED],
+    )?;
+    Ok(())
+  }
+
+  /// The items opened from Quick Open, the latest first, with when.
+  pub fn opened(&self) -> Result<Vec<(PathBuf, i64)>, Error> {
+    let mut statement = self
+      .conn
+      .prepare_cached("SELECT path, last FROM opened ORDER BY last DESC, path")?;
+    let rows = statement.query_map([], |row| Ok((PathBuf::from(row.get::<_, String>(0)?), row.get(1)?)))?;
+    rows.collect()
+  }
+
+  /// An opened item that is gone.
+  pub fn forget_opened(&self, path: &Path) -> Result<(), Error> {
+    self
+      .conn
+      .execute("DELETE FROM opened WHERE path = ?1", [normalize(path)])?;
+    Ok(())
+  }
+
+  /// Quick Open's global shortcut as the app writes it; None until the user changes it.
+  pub fn quick_open_shortcut(&self) -> Result<Option<String>, Error> {
+    self
+      .conn
+      .query_row(
+        "SELECT value FROM setting WHERE name = 'quick_open_shortcut'",
+        [],
+        |row| row.get(0),
+      )
+      .optional()
+  }
+
+  pub fn set_quick_open_shortcut(&self, shortcut: &str) -> Result<(), Error> {
+    self.conn.execute(
+      "INSERT INTO setting (name, value) VALUES ('quick_open_shortcut', ?1)
+       ON CONFLICT (name) DO UPDATE SET value = excluded.value",
+      [shortcut],
+    )?;
+    Ok(())
+  }
+
+  /// Whether Huroo already offered to open at login.
+  pub fn offered_login_item(&self) -> Result<bool, Error> {
+    self.flag("offered_login_item")
+  }
+
+  pub fn set_offered_login_item(&self) -> Result<(), Error> {
+    self.set_flag("offered_login_item", true)
   }
 
   /// The windows saved last, frontmost first.
@@ -545,6 +612,37 @@ mod tests {
       store.asked_folders().unwrap(),
       [PathBuf::from("/Users/me/Documents"), PathBuf::from("/Users/me/Desktop")]
     );
+  }
+
+  #[test]
+  fn keeps_the_latest_items_opened() {
+    let store = Store::in_memory().unwrap();
+    store.record_opened(Path::new("/a/report.pdf"), 10).unwrap();
+    store.record_opened(Path::new("/a/b/"), 20).unwrap();
+    store.record_opened(Path::new("/a/report.pdf"), 30).unwrap();
+    assert_eq!(
+      store.opened().unwrap(),
+      [(PathBuf::from("/a/report.pdf"), 30), (PathBuf::from("/a/b"), 20)]
+    );
+    store.forget_opened(Path::new("/a/report.pdf")).unwrap();
+    for i in 0..MAX_OPENED + 5 {
+      store.record_opened(Path::new(&format!("/x/{i}")), 100 + i).unwrap();
+    }
+    let opened = store.opened().unwrap();
+    assert_eq!(opened.len() as i64, MAX_OPENED);
+    assert_eq!(opened[0].0, PathBuf::from(format!("/x/{}", MAX_OPENED + 4)));
+  }
+
+  #[test]
+  fn remembers_the_quick_open_settings() {
+    let store = Store::in_memory().unwrap();
+    assert_eq!(store.quick_open_shortcut().unwrap(), None);
+    store.set_quick_open_shortcut("49 768").unwrap();
+    store.set_quick_open_shortcut("").unwrap();
+    assert_eq!(store.quick_open_shortcut().unwrap().as_deref(), Some(""));
+    assert!(!store.offered_login_item().unwrap());
+    store.set_offered_login_item().unwrap();
+    assert!(store.offered_login_item().unwrap());
   }
 
   #[test]

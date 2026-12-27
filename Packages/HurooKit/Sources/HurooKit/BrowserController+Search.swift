@@ -14,6 +14,11 @@ final class SearchSession {
   private(set) var core: Search?
   /// What names are matched against instead of a walk, when it covers the scope.
   let index: FileIndex?
+  /// Queries through the index, each narrowed from the last.
+  let indexSearcher: IndexSearcher?
+  /// The protected folders under the scope that Huroo hasn't read yet: the search leaves them
+  /// out, so that macOS doesn't ask about them, until the user asks for them.
+  let skipped: [String]
   /// The items with the query's tags, while it has some.
   var tagSearch: TagSearch?
   /// Empty: the field is in use but the table shows the folder.
@@ -32,16 +37,18 @@ final class SearchSession {
 
   var showsResults: Bool { !query.isEmpty }
 
-  init(scope: String, showHidden: Bool, index: FileIndex? = nil) {
+  init(scope: String, showHidden: Bool, index: FileIndex? = nil, skipped: [String] = []) {
     self.scope = scope
     self.showHidden = showHidden
     self.index = showHidden ? nil : index
+    indexSearcher = self.index?.searcher()
+    self.skipped = skipped
   }
 
   /// The walk, started now if it has not yet.
   func walk() throws -> Search {
     if let core { return core }
-    let core = try Search.start(root: scope, showHidden: showHidden)
+    let core = try Search.start(root: scope, showHidden: showHidden, closed: skipped)
     self.core = core
     return core
   }
@@ -72,6 +79,10 @@ final class SearchSession {
       if !tagSearch.isDone { text += String(localized: ", searching", bundle: .module) }
     } else if core != nil, !progress.done {
       text += String(localized: ", searching (\(Int(progress.found)) items so far)", bundle: .module)
+    }
+    if tagSearch == nil, !skipped.isEmpty {
+      let names = skipped.map { FileManager.default.displayName(atPath: $0) }.formatted(.list(type: .and))
+      text += String(localized: ", not searched: \(names)", bundle: .module)
     }
     return text
   }
@@ -190,8 +201,8 @@ extension BrowserController: NSSearchFieldDelegate {
       session = search
     } else {
       guard listing != nil else { return }
-      session = SearchSession(
-        scope: currentDirectory, showHidden: showHidden, index: indexer?.covering(currentDirectory))
+      let (index, skipped) = indexer?.searching(currentDirectory) ?? (nil, [])
+      session = SearchSession(scope: currentDirectory, showHidden: showHidden, index: index, skipped: skipped)
       search = session
     }
     if !session.showsResults {
@@ -264,12 +275,22 @@ extension BrowserController: NSSearchFieldDelegate {
     watch(session)
   }
 
+  /// The bottom bar's button: searches the protected folders the search left out too. macOS asks
+  /// about each one first.
+  @objc func searchSkippedFolders(_ sender: Any?) {
+    guard let session = search, !session.skipped.isEmpty else { return }
+    stop(session)
+    search = SearchSession(scope: session.scope, showHidden: session.showHidden)
+    let query = session.query
+    Task { await setSearchQuery(query) }
+  }
+
   /// Matches the query again: it changed, the walk found more, or files changed.
   func refreshResults(select: [String]? = nil, scrollToTop: Bool = false) async {
     guard let session = search, session.showsResults else { return }
     session.generation += 1
-    let (generation, query, sort, core, index, limit) = (
-      session.generation, session.query, session.sort, session.core, session.index, Self.resultLimit
+    let (generation, query, sort, core, searcher, limit) = (
+      session.generation, session.query, session.sort, session.core, session.indexSearcher, Self.resultLimit
     )
     let (mode, contents, scope, showHidden) = (session.mode, session.contents, session.scope, session.showHidden)
     let tagged = session.tagSearch?.paths
@@ -280,7 +301,7 @@ extension BrowserController: NSSearchFieldDelegate {
         case (.names, let tagged?):
           rankPaths(root: scope, paths: tagged, query: TagQuery(query).text, limit: limit, showHidden: showHidden)
         case (.names, nil):
-          index?.results(folder: scope, query: query, limit: limit) ?? core?.results(query: query, limit: limit)
+          searcher?.results(folder: scope, query: query, limit: limit) ?? core?.results(query: query, limit: limit)
             ?? none()
         case (.contents, _): contents?.results(limit: limit) ?? none()
         }
@@ -371,7 +392,7 @@ extension BrowserController: NSSearchFieldDelegate {
         self.updateStatus()
         if session.isDone {
           session.poll = nil
-          if session.core != nil { self.indexer?.didRead(session.scope, walked: true) }
+          if session.core != nil { self.indexer?.didRead(session.scope, walked: true, skipped: session.skipped) }
           return
         }
       }

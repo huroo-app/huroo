@@ -201,6 +201,16 @@
         }
       }
     },
+    ", not searched: %@": {
+      "localizations": {
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": ", hors %@"
+          }
+        }
+      }
+    },
     ", searching": {
       "localizations": {
         "fr": {
@@ -331,12 +341,32 @@
         }
       }
     },
+    "Allow Huroo in System Settings > General > Login Items.": {
+      "localizations": {
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Autorisez Huroo dans Réglages Système > Général > Ouverture."
+          }
+        }
+      }
+    },
     "An item named “%@” already exists in this location.": {
       "localizations": {
         "fr": {
           "stringUnit": {
             "state": "translated",
             "value": "Un élément nommé « %@ » existe déjà à cet emplacement."
+          }
+        }
+      }
+    },
+    "Another app uses this shortcut: choose another one.": {
+      "localizations": {
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Une autre app utilise ce raccourci : choisissez-en un autre."
           }
         }
       }
@@ -731,6 +761,16 @@
         }
       }
     },
+    "Find Files and Folders": {
+      "localizations": {
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Trouver des fichiers et des dossiers"
+          }
+        }
+      }
+    },
     "Find files by the text inside them, in a folder and everything under it, as you type.": {
       "localizations": {
         "fr": {
@@ -757,6 +797,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "Rechercher :"
+          }
+        }
+      }
+    },
+    "Finds files and folders from any app.": {
+      "localizations": {
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Trouve des fichiers et des dossiers depuis n’importe quelle app."
           }
         }
       }
@@ -907,6 +957,26 @@
           "stringUnit": {
             "state": "translated",
             "value": "Masquer les autres"
+          }
+        }
+      }
+    },
+    "Huroo keeps running without windows, so that Quick Open is always ready.": {
+      "localizations": {
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Huroo reste ouvert sans fenêtre, pour que l’ouverture rapide soit toujours prête."
+          }
+        }
+      }
+    },
+    "Indexing your home folder…": {
+      "localizations": {
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Indexation de votre dossier personnel…"
           }
         }
       }
@@ -1121,6 +1191,16 @@
         }
       }
     },
+    "No file or folder matches": {
+      "localizations": {
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Aucun fichier ni dossier ne correspond"
+          }
+        }
+      }
+    },
     "No folder matches": {
       "localizations": {
         "fr": {
@@ -1131,12 +1211,62 @@
         }
       }
     },
+    "Not Now": {
+      "localizations": {
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Plus tard"
+          }
+        }
+      }
+    },
+    "Not searched yet: %@": {
+      "localizations": {
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Pas encore cherché : %@"
+          }
+        }
+      }
+    },
     "Open": {
       "localizations": {
         "fr": {
           "stringUnit": {
             "state": "translated",
             "value": "Ouvrir"
+          }
+        }
+      }
+    },
+    "Open Huroo at login": {
+      "localizations": {
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ouvrir Huroo à la connexion"
+          }
+        }
+      }
+    },
+    "Open Huroo at login, so that Quick Open is always ready?": {
+      "localizations": {
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ouvrir Huroo à la connexion, pour que l’ouverture rapide soit toujours prête ?"
+          }
+        }
+      }
+    },
+    "Open Quick Open with": {
+      "localizations": {
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ouverture rapide avec"
           }
         }
       }
@@ -1157,6 +1287,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "Ouvrir avec"
+          }
+        }
+      }
+    },
+    "Open at Login": {
+      "localizations": {
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ouvrir à la connexion"
           }
         }
       }
@@ -1197,6 +1337,36 @@
           "stringUnit": {
             "state": "translated",
             "value": "Coup d'œil"
+          }
+        }
+      }
+    },
+    "Quick Open": {
+      "localizations": {
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ouverture rapide"
+          }
+        }
+      }
+    },
+    "Quick Open needs the file index": {
+      "localizations": {
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "L’ouverture rapide a besoin de l’index des fichiers"
+          }
+        }
+      }
+    },
+    "Quick Open…": {
+      "localizations": {
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ouverture rapide…"
           }
         }
       }
@@ -1351,6 +1521,16 @@
         }
       }
     },
+    "Search There Too": {
+      "localizations": {
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Y chercher aussi"
+          }
+        }
+      }
+    },
     "Search This Mac": {
       "localizations": {
         "fr": {
@@ -1407,6 +1587,26 @@
           "stringUnit": {
             "state": "translated",
             "value": "Services"
+          }
+        }
+      }
+    },
+    "Settings": {
+      "localizations": {
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Réglages"
+          }
+        }
+      }
+    },
+    "Settings…": {
+      "localizations": {
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Réglages…"
           }
         }
       }
@@ -1491,6 +1691,16 @@
         }
       }
     },
+    "Show in Huroo": {
+      "localizations": {
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Afficher dans Huroo"
+          }
+        }
+      }
+    },
     "Size": {
       "localizations": {
         "fr": {
@@ -1547,6 +1757,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "Trier par"
+          }
+        }
+      }
+    },
+    "Space": {
+      "localizations": {
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Espace"
           }
         }
       }
@@ -1691,6 +1911,26 @@
         }
       }
     },
+    "Type a Shortcut…": {
+      "localizations": {
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Tapez un raccourci…"
+          }
+        }
+      }
+    },
+    "Type to find files and folders in your home folder": {
+      "localizations": {
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Tapez pour trouver des fichiers et des dossiers de votre dossier personnel"
+          }
+        }
+      }
+    },
     "Undo": {
       "localizations": {
         "fr": {
@@ -1797,6 +2037,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "avant le nom"
+          }
+        }
+      }
+    },
+    "best %lld of %lld": {
+      "localizations": {
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "les %1$lld meilleurs sur %2$lld"
           }
         }
       }

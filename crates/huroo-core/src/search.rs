@@ -427,6 +427,13 @@ pub(crate) fn score(path: &str, name_at: usize, pattern: &Pattern) -> Option<i32
   Some(total)
 }
 
+/// The chars of `path` that `query` matches, as indices, in order: in its name where an atom
+/// matches the name, as results are ranked.
+pub fn highlight(path: &str, query: &str) -> Vec<usize> {
+  let name_at = path.trim_end_matches('/').rfind('/').map_or(0, |slash| slash + 1);
+  positions(path, name_at, &Pattern::new(query))
+}
+
 /// The chars of `path` that `score` matched, as indices, in order.
 pub(crate) fn positions(path: &str, name_at: usize, pattern: &Pattern) -> Vec<usize> {
   let several = pattern.atoms().len() > 1;
@@ -599,6 +606,15 @@ fn same_device(entry: &fs::DirEntry, shared: &Shared) -> bool {
 #[cfg(test)]
 mod tests {
   use super::*;
+
+  #[test]
+  fn highlights_the_name_where_it_matches() {
+    // "rep" in the name, "src/" in the folders above it.
+    assert_eq!(highlight("/a/src/report.md", "rep"), [7, 8, 9]);
+    assert_eq!(highlight("/a/src/report.md", "src/ rep"), [3, 4, 5, 6, 7, 8, 9]);
+    assert_eq!(highlight("/a/b/", "b"), [3]);
+    assert!(highlight("/a/report.md", "zz").is_empty());
+  }
 
   fn tree(paths: &[&str]) -> tempfile::TempDir {
     let dir = tempfile::tempdir().unwrap();

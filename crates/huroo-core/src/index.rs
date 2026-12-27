@@ -527,7 +527,8 @@ pub struct Index {
   tree: RwLock<Tree>,
   /// Held by an update waiting for `tree`, so that back-to-back queries don't starve it.
   gate: Mutex<()>,
-  state: Mutex<State>,
+  /// What `matches` and `matches_in` narrow from.
+  state: Mutex<Searcher>,
   /// One update at a time: it reads the disk without holding `tree`.
   writer: Mutex<()>,
   /// The last file system event applied.
@@ -537,8 +538,10 @@ pub struct Index {
 }
 
 /// What a query leaves to the next: its matches, and its buffers so typing allocates nothing.
+/// Each place that takes queries one keystroke at a time keeps its own, so that they don't undo
+/// each other's narrowing.
 #[derive(Default)]
-struct State {
+pub struct Searcher {
   last: Option<Narrowing>,
   /// Match lists to fill.
   spare: Vec<Vec<u32>>,
@@ -690,10 +693,32 @@ impl Index {
   /// Whether `folder` is indexed with all it holds, so that `matches_in` finds what a search
   /// started there would, minus the exclusions.
   pub fn covers(&self, folder: &Path) -> bool {
-    !self.exclusions.closed.iter().any(|c| c.starts_with(folder)) && self.read().dir_at(&self.roots, folder).is_some()
+    self.closed_under(folder).is_some_and(|closed| closed.is_empty())
+  }
+
+  /// The closed folders under `folder`, when `matches_in` finds what a search started there
+  /// would, minus the exclusions and what those folders hold; `None` when `folder` isn't indexed
+  /// or lies in a closed folder.
+  pub fn closed_under(&self, folder: &Path) -> Option<Vec<PathBuf>> {
+    let closed = &self.exclusions.closed;
+    if closed.iter().any(|c| folder.starts_with(c)) {
+      return None;
+    }
+    self.read().dir_at(&self.roots, folder)?;
+    Some(closed.iter().filter(|c| c.starts_with(folder)).cloned().collect())
+  }
+
+  /// `matches`, or `matches_in` with a folder, narrowing from the last query `searcher` ran.
+  pub fn matches_with(&self, searcher: &mut Searcher, folder: Option<&Path>, query: &str, limit: usize) -> Matches {
+    self.search_with(searcher, query, limit, folder)
   }
 
   fn search(&self, query: &str, limit: usize, folder: Option<&Path>) -> Matches {
+    let mut state = self.state.lock().unwrap_or_else(|e| e.into_inner());
+    self.search_with(&mut state, query, limit, folder)
+  }
+
+  fn search_with(&self, state: &mut Searcher, query: &str, limit: usize, folder: Option<&Path>) -> Matches {
     let none = Matches {
       paths: Vec::new(),
       total: 0,
@@ -702,7 +727,6 @@ impl Index {
     if pattern.is_empty() {
       return none;
     }
-    let mut state = self.state.lock().unwrap_or_else(|e| e.into_inner());
     let tree = self.read();
     let scope = match folder {
       Some(folder) => match tree.dir_at(&self.roots, folder) {
@@ -711,13 +735,13 @@ impl Index {
       },
       None => None,
     };
-    let State {
+    let Searcher {
       last,
       spare,
       folders,
       folder_scores,
       name_scores,
-    } = &mut *state;
+    } = state;
     let previous = match last.take() {
       Some(previous)
         if previous.scope == scope && previous.generation == tree.generation && query.starts_with(&previous.query) =>
@@ -1420,6 +1444,26 @@ mod tests {
     }
   }
 
+  #[test]
+  fn searchers_narrow_apart() {
+    let dir = tree(TREE);
+    let index = index(dir.path());
+    let src = dir.path().join("src");
+    let (mut everywhere, mut in_src) = (Searcher::default(), Searcher::default());
+    for (a, b) in [("r", "s"), ("re", "s"), ("rea", "sr"), ("read", "m"), ("readme", "ma")] {
+      assert_eq!(
+        index.matches_with(&mut everywhere, None, a, 3),
+        index.matches(a, 3),
+        "{a}"
+      );
+      assert_eq!(
+        index.matches_with(&mut in_src, Some(&src), b, 3),
+        index.matches_in(&src, b, 3),
+        "{b}"
+      );
+    }
+  }
+
   /// A small generator, so the random trees are the same on every run.
   struct Lcg(u64);
 
@@ -1523,6 +1567,9 @@ mod tests {
     search.wait();
     assert_eq!(index.matches("report", 10), search.matches("report", 10));
     assert!(!index.covers(root));
+    assert_eq!(index.closed_under(root), Some(vec![root.join("Documents")]));
+    assert_eq!(index.closed_under(&root.join("Documents")), None);
+    assert_eq!(index.closed_under(&root.join("Desktop")), Some(vec![]));
     assert!(!index.covers(&root.join("Documents")));
     assert!(index.covers(&root.join("Desktop")));
     assert!(!index.covers(&root.join("nowhere")));

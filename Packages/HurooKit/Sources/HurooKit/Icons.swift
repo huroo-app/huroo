@@ -19,7 +19,7 @@ final class Icons {
     if let thumbnail = thumbnails.object(forKey: row.path as NSString) { return thumbnail }
     if row.kind != .file {
       if let icon = specific[row.path] { return icon }
-      let icon = NSWorkspace.shared.icon(forFile: row.path)
+      let icon = Self.icon(forPath: row.path)
       specific[row.path] = icon
       return icon
     }
@@ -30,6 +30,42 @@ final class Icons {
     generic[ext] = icon
     return icon
   }
+
+  /// A folder's own icon, or a file's by its type, without a thumbnail.
+  func icon(path: String, isFolder: Bool) -> NSImage {
+    if isFolder || (path as NSString).pathExtension.isEmpty {
+      if let icon = specific[path] { return icon }
+      let icon = Self.icon(forPath: path)
+      specific[path] = icon
+      return icon
+    }
+    let ext = (path as NSString).pathExtension.lowercased()
+    if let icon = generic[ext] { return icon }
+    let icon = NSWorkspace.shared.icon(for: UTType(filenameExtension: ext) ?? .data)
+    generic[ext] = icon
+    return icon
+  }
+
+  /// NSWorkspace's icon for `path`, except for the home folders whose icon lookup reads a media
+  /// library, which makes macOS ask for access to Apple Music: their system icon instead.
+  static func icon(forPath path: String) -> NSImage {
+    let resolved = (path as NSString).resolvingSymlinksInPath
+    if let name = mediaFolderIcons[resolved],
+      let icon = NSImage(
+        contentsOfFile: "/System/Library/CoreServices/CoreTypes.bundle/Contents/Resources/\(name).icns")
+    {
+      return icon
+    }
+    return NSWorkspace.shared.icon(forFile: path)
+  }
+
+  private static let mediaFolderIcons: [String: String] = {
+    let home = AppController.home as NSString
+    return [
+      home.appendingPathComponent("Music"): "MusicFolderIcon",
+      home.appendingPathComponent("Movies"): "MovieFolderIcon",
+    ]
+  }()
 
   private func requestThumbnail(_ path: String, ready: @escaping @MainActor (NSImage) -> Void) {
     guard !pending.contains(path) else { return }

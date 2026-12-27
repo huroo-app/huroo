@@ -69,11 +69,17 @@ final class FileIndexer {
     }
   }
 
-  /// The index, when it holds everything a walk from `scope` showing no hidden items would find,
-  /// minus build folders.
-  func covering(_ scope: String) -> FileIndex? {
-    guard let index, index.covers(folder: scope) else { return nil }
-    return index
+  /// What a search from `scope` showing no hidden items matches names against: the index when it
+  /// holds what a walk would find there, minus build folders, and the protected folders under
+  /// `scope` not read yet, which the search leaves out so that macOS doesn't ask.
+  func searching(_ scope: String) -> (index: FileIndex?, skipped: [String]) {
+    let prefix = scope == "/" ? "/" : scope + "/"
+    let skipped = closed.filter { $0.hasPrefix(prefix) }
+    // The index may still leave out a folder opened since: a walk then reads it.
+    guard let index, let left = index.closedUnder(folder: scope), Set(left).isSubset(of: skipped) else {
+      return (nil, skipped)
+    }
+    return (index, skipped)
   }
 
   /// Returns once an index is ready, or at once without one coming.
@@ -82,12 +88,13 @@ final class FileIndexer {
     await withCheckedContinuation { readyWaiters.append($0) }
   }
 
-  /// Huroo read `dir`, or with `walked` everything under it: macOS asked about the protected
-  /// folders that touched, which the index can now enter.
-  func didRead(_ dir: String, walked: Bool) {
+  /// Huroo read `dir`, or with `walked` everything under it but `skipped`: macOS asked about the
+  /// protected folders that touched, which the index can now enter.
+  func didRead(_ dir: String, walked: Bool, skipped: [String] = []) {
     let dir = (dir as NSString).standardizingPath
     let reached = closed.filter {
-      dir == $0 || dir.hasPrefix($0 + "/") || (walked && $0.hasPrefix(dir == "/" ? "/" : dir + "/"))
+      dir == $0 || dir.hasPrefix($0 + "/")
+        || (walked && $0.hasPrefix(dir == "/" ? "/" : dir + "/") && !skipped.contains($0))
     }
     guard !reached.isEmpty else { return }
     closed.removeAll { reached.contains($0) }

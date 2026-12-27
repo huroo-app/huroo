@@ -30,8 +30,8 @@ struct FileIndexerTests {
 
   @Test func searchesThroughTheIndexWhereItCoversTheFolder() async throws {
     let (folder, indexer, browser) = try await setUp()
-    #expect(indexer.covering(folder.path + "/inner") != nil)
-    #expect(indexer.covering(folder.path + "/inner/node_modules") == nil)
+    #expect(indexer.searching(folder.path + "/inner").index != nil)
+    #expect(indexer.searching(folder.path + "/inner/node_modules").index == nil)
 
     await browser.navigate(to: folder.path + "/inner")
     await browser.setSearchQuery("report")
@@ -41,25 +41,54 @@ struct FileIndexerTests {
     #expect(names(browser) == ["report.pdf"])
   }
 
+  @Test func leavesOutAProtectedFolderNotOpenedYet() async throws {
+    let (folder, indexer, browser) = try await setUp()
+    await browser.navigate(to: folder.path)
+    await browser.setSearchQuery("report")
+
+    // Reading Documents would make macOS ask.
+    #expect(browser.search?.index != nil && browser.search?.skipped == [folder.path + "/Documents"])
+    #expect(names(browser) == ["report.pdf"])
+    #expect(browser.statusLabel.stringValue.contains("Documents"))
+    #expect(!browser.searchSkippedButton.isHidden)
+    #expect(indexer.closed == [folder.path + "/Documents"])
+  }
+
+  @Test func walksAroundAProtectedFolderToo() async throws {
+    let (folder, indexer, browser) = try await setUp()
+    await browser.navigate(to: folder.path)
+    browser.toggleHiddenFiles()
+    await browser.setSearchQuery("report")
+
+    #expect(browser.search?.core != nil && browser.search?.skipped == [folder.path + "/Documents"])
+    try await until { browser.search?.isDone == true }
+    await browser.refreshResults()
+    #expect(Set(names(browser)) == ["report.pdf", "report.js"])
+    #expect(indexer.closed == [folder.path + "/Documents"])
+  }
+
   @Test func entersAProtectedFolderOnceOpened() async throws {
     let (folder, indexer, browser) = try await setUp()
-    // It would read Documents: macOS would ask first.
-    #expect(indexer.covering(folder.path) == nil)
+    #expect(indexer.searching(folder.path).skipped == [folder.path + "/Documents"])
 
     await browser.navigate(to: folder.path + "/Documents")
 
     #expect(indexer.closed.isEmpty)
     #expect(try browser.store.askedFolders(protected: [folder.path + "/Documents"]) == [folder.path + "/Documents"])
-    try await until { indexer.covering(folder.path) != nil }
+    try await until { indexer.index?.covers(folder: folder.path) == true }
+    #expect(indexer.searching(folder.path).index != nil)
   }
 
-  @Test func entersAProtectedFolderOnceASearchWalkedIt() async throws {
+  @Test func entersAProtectedFolderOnceTheUserAskedToSearchIt() async throws {
     let (folder, indexer, browser) = try await setUp()
     await browser.navigate(to: folder.path)
     await browser.setSearchQuery("report")
-    #expect(browser.search?.core != nil)
 
+    browser.searchSkippedFolders(nil)
+
+    try await until { browser.search?.core != nil && browser.search?.skipped == [] }
+    try await until { names(browser).contains("report.txt") }
     try await until { indexer.closed.isEmpty }
-    try await until { indexer.covering(folder.path) != nil }
+    try await until { indexer.index?.covers(folder: folder.path) == true }
   }
 }

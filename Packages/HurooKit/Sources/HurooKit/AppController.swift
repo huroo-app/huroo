@@ -12,6 +12,16 @@ public final class AppController: NSObject, NSApplicationDelegate, NSMenuItemVal
   private var savePending = false
   /// Quitting: windows closing now must not empty the saved session.
   private var terminating = false
+  /// Quick Open's global shortcut; nil when the user turned it off.
+  private(set) var quickOpenShortcut: Shortcut?
+  /// The shortcut while registered: nil when off, or when another app holds it.
+  private(set) var quickOpenHotKey: GlobalHotKey?
+  private(set) lazy var quickOpen: QuickOpenController = {
+    let controller = QuickOpenController(store: store, indexer: indexer)
+    controller.showInHuroo = { [weak self] path, reveal in self?.show(path, reveal: reveal) }
+    return controller
+  }()
+  private var settings: SettingsWindowController?
   /// Huroo > Check for Updates: the updater lives in the app target, release builds only.
   public var checkForUpdates: (target: AnyObject, action: Selector)?
   #if DEBUG
@@ -27,6 +37,8 @@ public final class AppController: NSObject, NSApplicationDelegate, NSMenuItemVal
     self.store = store
     pro = ProController(store: store)
     indexer = options.index ? FileIndexer(store: store, snapshot: options.indexFile) : nil
+    let stored = (try? store.quickOpenShortcut()) ?? nil
+    quickOpenShortcut = stored.map { $0.isEmpty ? nil : Shortcut(stored: $0) ?? .quickOpenDefault } ?? .quickOpenDefault
     super.init()
   }
 
@@ -37,6 +49,8 @@ public final class AppController: NSObject, NSApplicationDelegate, NSMenuItemVal
     #endif
     launch()
     indexer?.start()
+    // Benchmarks and snapshots quit at once: no shortcut to take from the user's Huroo.
+    if options.bench == nil && options.snapshot == nil { registerQuickOpen() }
     NSApp.activate()
     pro.recordUse()
     Task { await pro.validateIfNeeded() }
@@ -79,7 +93,75 @@ public final class AppController: NSObject, NSApplicationDelegate, NSMenuItemVal
     return .terminateNow
   }
 
-  public func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { true }
+  /// With Quick Open on, Huroo keeps running without windows, so that its shortcut keeps working.
+  public func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool {
+    quickOpenHotKey == nil
+  }
+
+  /// A click on the Dock icon without windows opens one.
+  public func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
+    if !windows.contains(where: { $0.window?.isVisible == true }) { newWindow(nil) }
+    return true
+  }
+
+  // MARK: Quick Open
+
+  /// File > Quick Open, or its global shortcut from any app.
+  @objc public func showQuickOpen(_ sender: Any?) {
+    quickOpen.toggle()
+  }
+
+  /// Huroo > Settings…
+  @objc public func showSettings(_ sender: Any?) {
+    if settings == nil { settings = SettingsWindowController(app: self) }
+    settings?.show()
+  }
+
+  /// Turns Quick Open's shortcut on with `shortcut`, or off with nil, and remembers it.
+  func setQuickOpenShortcut(_ shortcut: Shortcut?) {
+    do {
+      try store.setQuickOpenShortcut(shortcut: shortcut?.stored ?? "")
+    } catch {
+      log.error("cannot save the Quick Open shortcut: \(FileOperations.message(error), privacy: .public)")
+    }
+    quickOpenShortcut = shortcut
+    registerQuickOpen()
+  }
+
+  /// While the Settings window records a shortcut, the current one must not fire.
+  func suspendQuickOpenShortcut(_ suspended: Bool) {
+    if suspended {
+      quickOpenHotKey?.unregister()
+      quickOpenHotKey = nil
+    } else {
+      registerQuickOpen()
+    }
+  }
+
+  private func registerQuickOpen() {
+    quickOpenHotKey?.unregister()
+    quickOpenHotKey = quickOpenShortcut.flatMap { shortcut in
+      GlobalHotKey(shortcut) { [weak self] in self?.quickOpen.toggle() }
+    }
+    if let shortcut = quickOpenShortcut, quickOpenHotKey == nil {
+      log.error("Quick Open's shortcut \(shortcut.display, privacy: .public) is taken by another app")
+    }
+    let item = NSApp.mainMenu?.items.lazy.compactMap(\.submenu).flatMap(\.items)
+      .first { $0.action == #selector(showQuickOpen(_:)) }
+    item?.keyEquivalent = quickOpenShortcut?.keyEquivalent ?? ""
+    item?.keyEquivalentModifierMask = quickOpenShortcut?.modifiers ?? []
+  }
+
+  /// Opens a folder in a new tab of the front window, or a new window; with `reveal`, shows
+  /// `path` selected in its folder. Huroo comes to the front.
+  func show(_ path: String, reveal: Bool) {
+    let folder = reveal ? (path as NSString).deletingLastPathComponent : path
+    let front = NSApp.orderedWindows.lazy.compactMap { self.controller(for: $0) }.first ?? windows.last
+    let select = reveal ? path : nil
+    let tab = front.map { openTab(at: folder, select: select, nextTo: $0) } ?? openWindow(at: folder, select: select)
+    tab.window?.makeKeyAndOrderFront(nil)
+    NSApp.activate()
+  }
 
   /// `HUROO_DIR` alone when given, else the windows of last time, else home. The first window
   /// runs the search, snapshot or benchmark asked for.
@@ -102,8 +184,8 @@ public final class AppController: NSObject, NSApplicationDelegate, NSMenuItemVal
   }
 
   @discardableResult
-  func openWindow(at dir: String) -> BrowserWindowController {
-    let controller = makeWindow(at: dir)
+  func openWindow(at dir: String, select: String? = nil) -> BrowserWindowController {
+    let controller = makeWindow(at: dir, select: select)
     if let window = controller.window {
       if let front = NSApp.orderedWindows.first(where: { self.controller(for: $0) != nil }) {
         window.setFrame(front.frame, display: false)
@@ -118,8 +200,10 @@ public final class AppController: NSObject, NSApplicationDelegate, NSMenuItemVal
 
   /// A tab right after `neighbor`'s, made the selected one.
   @discardableResult
-  func openTab(at dir: String, nextTo neighbor: BrowserWindowController) -> BrowserWindowController {
-    let controller = makeWindow(at: dir)
+  func openTab(at dir: String, select: String? = nil, nextTo neighbor: BrowserWindowController)
+    -> BrowserWindowController
+  {
+    let controller = makeWindow(at: dir, select: select)
     if let window = controller.window, let host = neighbor.window {
       host.addTabbedWindow(window, ordered: .above)
       controller.showWindow(nil)
@@ -128,10 +212,11 @@ public final class AppController: NSObject, NSApplicationDelegate, NSMenuItemVal
     return controller
   }
 
-  private func makeWindow(at dir: String, second: String? = nil, launchTasks: Bool = false)
+  private func makeWindow(at dir: String, select: String? = nil, second: String? = nil, launchTasks: Bool = false)
     -> BrowserWindowController
   {
-    let controller = BrowserWindowController(app: self, directory: dir, second: second, launchTasks: launchTasks)
+    let controller = BrowserWindowController(
+      app: self, directory: dir, select: select, second: second, launchTasks: launchTasks)
     windows.append(controller)
     return controller
   }

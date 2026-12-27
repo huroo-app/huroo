@@ -31,7 +31,9 @@ final class BrowserWindowController: NSWindowController, NSToolbarDelegate, NSWi
     SessionTab(path: panes[0].currentDirectory, second: panes.count > 1 ? panes[1].currentDirectory : nil)
   }
 
-  init(app: AppController, directory: String, second: String? = nil, launchTasks: Bool = false) {
+  init(
+    app: AppController, directory: String, select: String? = nil, second: String? = nil, launchTasks: Bool = false
+  ) {
     self.app = app
     browser = BrowserController(options: app.options, store: app.store, pro: app.pro, indexer: app.indexer)
     panes = [browser]
@@ -93,7 +95,7 @@ final class BrowserWindowController: NSWindowController, NSToolbarDelegate, NSWi
       Task { await browser.operations.setTag(color, on: true, for: paths) }
     }
     configure(browser)
-    browser.start(at: directory, launchTasks: launchTasks)
+    browser.start(at: directory, select: select, launchTasks: launchTasks)
     if let second, app.pro.unlocked { addPane(at: second) }
     NotificationCenter.default.addObserver(
       self, selector: #selector(proDidChange), name: ProController.didChange, object: app.pro)

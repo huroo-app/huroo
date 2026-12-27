@@ -8,6 +8,7 @@ public enum MainMenu {
     let app = submenu(of: bar, "Huroo")
     app.addItem(item("About Huroo", #selector(NSApplication.orderFrontStandardAboutPanel(_:))))
     app.addItem(item("Huroo Pro…", #selector(AppController.showPro(_:))))
+    app.addItem(item("Settings…", #selector(AppController.showSettings(_:)), ","))
     if let checkForUpdates {
       let updates = item("Check for Updates…", checkForUpdates.action)
       updates.target = checkForUpdates.target
@@ -29,6 +30,8 @@ public enum MainMenu {
     file.addItem(item("New Window", #selector(AppController.newWindow(_:)), "n"))
     file.addItem(item("New Tab", #selector(NSResponder.newWindowForTab(_:)), "t"))
     file.addItem(item("New Folder", #selector(BrowserController.newFolder(_:)), "n", [.command, .shift]))
+    // Its key equivalent shows the global shortcut, which AppController sets.
+    file.addItem(item("Quick Open…", #selector(AppController.showQuickOpen(_:))))
     file.addItem(.separator())
     file.addItem(item("Open", #selector(BrowserController.openSelection(_:)), "o"))
     file.addItem(

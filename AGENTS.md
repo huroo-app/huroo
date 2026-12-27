@@ -6,7 +6,8 @@
 - `crates/huroo-ffi`: its UniFFI surface for Swift. Listings stay in Rust and are immutable (a sort returns a new one sharing the entries), so the UI sorts off the main thread and pulls only the rows it shows.
 - `Packages/HurooKit`: local package with the AppKit UI (`HurooKit`), the generated bindings (`HurooCore`), the core as a binary target (`HurooFFI`) and the tests (`HurooKitTests`, Swift Testing, also run by the Huroo scheme).
 - `Apps/macOS`: thin app target: creates the `AppController` and, in Release builds only, Sparkle's updater.
-- State lives in `~/Library/Application Support/<bundle id>/state.sqlite`, the file index of home next to it (`index.bin`). The index never enters Desktop, Documents or Downloads before Huroo read them once for the user (opened, or walked by a search), so macOS never asks because of it.
+- Quick Open (`QuickOpen.swift`): a panel called from any app by a global shortcut (`HotKey.swift`, Carbon hot keys: no permission), searching the whole file index through its own `IndexSearcher`. It never activates Huroo except to show something in it. While its shortcut is on, Huroo keeps running without windows. Shortcut and login item live in Settings (`Settings.swift`).
+- State lives in `~/Library/Application Support/<bundle id>/state.sqlite`, the file index of home next to it (`index.bin`). The index and searches never enter Desktop, Documents or Downloads before Huroo read them once for the user (opened, or searched through the bottom bar's Search There Too), so macOS only asks when the user goes there. Folder icons never come from `~/Music` or `~/Movies` themselves (`Icons.icon(forPath:)`): looking them up makes macOS ask for Apple Music access.
 - `brand`: the logo and the app icon (`Apps/macOS/Huroo.icon`), all drawn by `brand/make.py`; usage in `brand/README.md`.
 - `website`: huroo.app, Astro and Tailwind, its own pnpm project. The home page's demo searches a made-up folder (`demo-tree.ts`) with a port of the app's ranking (`fuzzy.ts`): keep it in step with `fuzzy.rs` and `search.rs`. The download link and the changelog come from GitHub's releases at build time, so redeploy the site after each release. Dev server: `portcall up website` (:5195). Deployed by `.github/workflows/website-deploy.yml` (Docker image, Dokploy).
 
@@ -14,7 +15,7 @@
 
 - `project.yml` is the source of truth for the Xcode project. `Huroo.xcodeproj` is generated and gitignored: run `xcodegen generate` after cloning, after every change to `project.yml` and after adding or removing a file under `Apps/`. Never edit the project in Xcode's UI.
 - `scripts/build-core.sh` builds huroo-ffi and generates the Swift bindings (both gitignored). The Huroo scheme runs it before each build; run it by hand once after cloning, before `xcodegen generate`.
-- Debug builds are `app.huroo.dev` ("Huroo Dev"): they never share defaults, state or privacy permissions with an installed Huroo, and never update themselves. Hardened runtime, no App Sandbox.
+- Debug builds are `app.huroo.dev` ("Huroo Dev"): they never share defaults, state or privacy permissions with an installed Huroo, and never update themselves. Their Quick Open shortcut defaults to ⌃⇧⌘Space, so that they never take an installed Huroo's ⇧⌘Space. Hardened runtime, no App Sandbox.
 - Swift 6 with `NonisolatedNonsendingByDefault` and `InferIsolatedConformances`; the app, `HurooKit` and its tests default to `MainActor`, `HurooCore` stays nonisolated.
 - UI strings in English through `String(localized:bundle: .module)`; every new one gets its French in `Localizable.xcstrings`.
 - The search matcher (`fuzzy.rs`) is our own fzf v1 port, chosen over nucleo and frizbee after a benchmark on 400k paths: same ranking as nucleo, better than frizbee on paths, no dependency.
@@ -26,7 +27,7 @@
 Check every UI change in the running app, not only in unit tests:
 
 - `scripts/run.sh [--no-build] [HUROO_VAR=value...]` builds the Debug app and opens it in the background (output in `build/run.log`); add `HUROO_STATE=memory` to leave the dev state untouched.
-- `scripts/huroo <command>` drives it through a socket (Debug builds only, `Control.swift`): `state` (windows, tabs, sidebar, focus, Go to Folder, sheets, other windows as JSON), `rows`, `go`, `select`, `menu`, `key cmd+shift+g`, `type`, `press <button>`, `pick <item>`, `wait`, `size <width> <height>`, `appearance light|dark|system`, `index [query]`, `snapshot <png>`, `render <png> [title]`, `quit`. Add a command there when a check needs one.
+- `scripts/huroo <command>` drives it through a socket (Debug builds only, `Control.swift`): `state` (windows, tabs, sidebar, focus, Go to Folder, sheets, other windows as JSON), `rows`, `go`, `select`, `menu`, `key cmd+shift+g`, `type`, `press <button>`, `pick <item>`, `wait`, `size <width> <height>`, `appearance light|dark|system`, `index [query]`, `quickopen [query]`, `snapshot <png>`, `render <png> [title]`, `quit`. Add a command there when a check needs one.
 - With the screen locked or asleep the app never becomes active: menus and shortcuts still reach the front window through the socket, `snapshot` captures nothing and `render` draws the window from the app instead (without the sidebar's vibrancy).
 - `HurooUITests` (its own scheme) clicks and types in the app with XCTest: double-click, tabs, Go to Folder, search, folders shown inline, Get Info. It needs macOS Automation Mode, takes over the mouse while it runs, and works with the screen locked.
 

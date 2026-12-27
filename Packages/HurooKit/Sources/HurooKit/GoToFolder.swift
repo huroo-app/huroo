@@ -356,7 +356,7 @@ final class GoToFolderPanel: NSPanel {
 }
 
 /// A key as the footer shows it: its symbol in a rounded box.
-private final class KeyCap: NSView {
+final class KeyCap: NSView {
   init(_ key: String) {
     super.init(frame: .zero)
     let label = NSTextField(labelWithString: key)
@@ -371,6 +371,10 @@ private final class KeyCap: NSView {
       heightAnchor.constraint(equalToConstant: 18),
       widthAnchor.constraint(greaterThanOrEqualToConstant: 20),
     ])
+    // As narrow as its key: a stack may otherwise stretch it.
+    let fit = widthAnchor.constraint(equalTo: label.widthAnchor, constant: 10)
+    fit.priority = .defaultHigh
+    fit.isActive = true
   }
 
   @available(*, unavailable)
@@ -383,7 +387,7 @@ private final class KeyCap: NSView {
 }
 
 /// The field keeps focus, so the selection is a quiet fill under normal label colors.
-private final class SuggestionRowView: NSTableRowView {
+final class SuggestionRowView: NSTableRowView {
   override func drawSelection(in dirtyRect: NSRect) {
     guard selectionHighlightStyle != .none else { return }
     NSColor.labelColor.withAlphaComponent(0.1).setFill()
@@ -392,7 +396,7 @@ private final class SuggestionRowView: NSTableRowView {
 }
 
 /// A folder's icon and name, and its path in smaller type, the characters the query matched in color.
-private final class SuggestionCell: NSTableCellView {
+final class SuggestionCell: NSTableCellView {
   private static let nameFont = NSFont.systemFont(ofSize: 14, weight: .medium)
   private static let locationFont = NSFont.systemFont(ofSize: 11)
   private static let ago: RelativeDateTimeFormatter = {
@@ -444,7 +448,7 @@ private final class SuggestionCell: NSTableCellView {
     let nameAt =
       path == "/" ? 0 : (scalars.lastIndex(of: "/").map { scalars.distance(from: scalars.startIndex, to: $0) + 1 } ?? 0)
     let matches = suggestion.matches.map(Int.init)
-    icon.image = NSWorkspace.shared.icon(forFile: path)
+    icon.image = Icons.icon(forPath: path)
 
     // A localized name ("Applications" in another language) has no matches to show.
     let displayName = FileManager.default.displayName(atPath: path)
@@ -476,7 +480,7 @@ private final class SuggestionCell: NSTableCellView {
   }
 
   /// `text` with the characters at `indices` (Unicode scalars) in the accent color.
-  private static func highlight(
+  static func highlight(
     _ text: String, at indices: [Int], font: NSFont, matchFont: NSFont, color: NSColor,
     lineBreak: NSLineBreakMode
   ) -> NSAttributedString {
