@@ -1,6 +1,6 @@
-name: Furet
+name: Huroo
 options:
-  bundleIdPrefix: app.furet
+  bundleIdPrefix: app.huroo
   deploymentTarget:
     macOS: "15.0"
   createIntermediateGroups: true
@@ -14,44 +14,44 @@ settings:
     SWIFT_APPROACHABLE_CONCURRENCY: YES
     SWIFT_DEFAULT_ACTOR_ISOLATION: MainActor
     ENABLE_USER_SCRIPT_SANDBOXING: YES
-    MARKETING_VERSION: "0.7.0"
-    CURRENT_PROJECT_VERSION: "7"
+    MARKETING_VERSION: "0.8.0"
+    CURRENT_PROJECT_VERSION: "8"
     # The day scripts/release.sh builds a release: a license covers the releases of its first year.
-    FURET_RELEASE_DATE: ""
+    HUROO_RELEASE_DATE: ""
 
 packages:
-  FuretKit:
-    path: Packages/FuretKit
+  HurooKit:
+    path: Packages/HurooKit
   Sparkle:
     url: https://github.com/sparkle-project/Sparkle
     from: "2.11.0"
 
 targets:
-  Furet:
+  Huroo:
     type: application
     platform: macOS
     sources:
       - path: Apps/macOS
         excludes:
-          - Furet.icon
+          - Huroo.icon
       # Icon Composer icon, drawn by brand/make.py.
-      - path: Apps/macOS/Furet.icon
+      - path: Apps/macOS/Huroo.icon
         type: file
         buildPhase: resources
     dependencies:
-      - package: FuretKit
-        products: [FuretKit]
+      - package: HurooKit
+        products: [HurooKit]
       - package: Sparkle
     # No App Sandbox: a file manager needs the whole disk.
     settings:
       base:
-        PRODUCT_NAME: Furet
-        PRODUCT_BUNDLE_IDENTIFIER: app.furet
-        ASSETCATALOG_COMPILER_APPICON_NAME: Furet
+        PRODUCT_NAME: Huroo
+        PRODUCT_BUNDLE_IDENTIFIER: app.huroo
+        ASSETCATALOG_COMPILER_APPICON_NAME: Huroo
         GENERATE_INFOPLIST_FILE: YES
         # Sparkle's keys; the generated ones are added to it.
         INFOPLIST_FILE: Apps/macOS/Info.plist
-        INFOPLIST_KEY_CFBundleDisplayName: Furet
+        INFOPLIST_KEY_CFBundleDisplayName: Huroo
         INFOPLIST_KEY_LSApplicationCategoryType: public.app-category.utilities
         INFOPLIST_KEY_NSPrincipalClass: NSApplication
         INFOPLIST_KEY_NSHumanReadableCopyright: ""
@@ -59,33 +59,33 @@ targets:
       # Debug builds are a separate app: their own defaults, state folder and privacy permissions.
       configs:
         Debug:
-          PRODUCT_BUNDLE_IDENTIFIER: app.furet.dev
-          INFOPLIST_KEY_CFBundleDisplayName: Furet Dev
+          PRODUCT_BUNDLE_IDENTIFIER: app.huroo.dev
+          INFOPLIST_KEY_CFBundleDisplayName: Huroo Dev
     scheme:
       testTargets:
-        - package: FuretKit/FuretKitTests
-      # Rebuilds furet-core's static library and Swift bindings when the Rust code changed.
+        - package: HurooKit/HurooKitTests
+      # Rebuilds huroo-core's static library and Swift bindings when the Rust code changed.
       preActions:
-        - name: Build furet-core
+        - name: Build huroo-core
           script: '"${PROJECT_DIR}/scripts/build-core.sh"'
-          settingsTarget: Furet
+          settingsTarget: Huroo
 
   # Drives the Debug app with real clicks and keys. Its own scheme: it takes over the mouse and
   # needs Automation Mode (`automationmodetool`).
-  FuretUITests:
+  HurooUITests:
     type: bundle.ui-testing
     platform: macOS
     sources:
       - path: Apps/macOSUITests
     dependencies:
-      - target: Furet
+      - target: Huroo
     settings:
       base:
-        PRODUCT_BUNDLE_IDENTIFIER: app.furet.uitests
+        PRODUCT_BUNDLE_IDENTIFIER: app.huroo.uitests
         GENERATE_INFOPLIST_FILE: YES
-        TEST_TARGET_NAME: Furet
+        TEST_TARGET_NAME: Huroo
         # XCTestCase's initializers are nonisolated; the tests opt into the main actor.
         SWIFT_DEFAULT_ACTOR_ISOLATION: nonisolated
     scheme:
       testTargets:
-        - FuretUITests
+        - HurooUITests

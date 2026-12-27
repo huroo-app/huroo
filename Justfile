@@ -1,7 +1,7 @@
 set shell := ["bash", "-euo", "pipefail", "-c"]
 
-swift_dirs := "Apps Packages/FuretKit/Sources/FuretKit Packages/FuretKit/Tests"
-xcodebuild := "xcodebuild -project Furet.xcodeproj -destination 'platform=macOS' -derivedDataPath build/DerivedData"
+swift_dirs := "Apps Packages/HurooKit/Sources/HurooKit Packages/HurooKit/Tests"
+xcodebuild := "xcodebuild -project Huroo.xcodeproj -destination 'platform=macOS' -derivedDataPath build/DerivedData"
 
 # List the recipes.
 default:
@@ -16,45 +16,45 @@ rust:
     cargo clippy --workspace --all-targets -- -D warnings
     cargo test --workspace
 
-# Swift formatting, then FuretKit's tests without the Xcode project.
+# Swift formatting, then HurooKit's tests without the Xcode project.
 swift: core
     swift format lint --strict --recursive --parallel {{ swift_dirs }}
-    swift test --package-path Packages/FuretKit
+    swift test --package-path Packages/HurooKit
 
 # Format Rust and Swift in place.
 fmt:
     cargo fmt --all
     swift format format --in-place --recursive --parallel {{ swift_dirs }}
 
-# Build furet-ffi and generate its Swift bindings.
+# Build huroo-ffi and generate its Swift bindings.
 core:
     scripts/build-core.sh
 
-# Generate Furet.xcodeproj from project.yml.
+# Generate Huroo.xcodeproj from project.yml.
 project: core
     xcodegen generate
 
 # Build the app; extra arguments go to xcodebuild (-configuration Release, CODE_SIGNING_ALLOWED=NO...).
 build *args: project
-    {{ xcodebuild }} -scheme Furet {{ args }} build | xcbeautify
+    {{ xcodebuild }} -scheme Huroo {{ args }} build | xcbeautify
 
-# FuretKit's tests through the Furet scheme.
+# HurooKit's tests through the Huroo scheme.
 test: project
-    {{ xcodebuild }} -scheme Furet test | xcbeautify
+    {{ xcodebuild }} -scheme Huroo test | xcbeautify
 
 # UI tests: real clicks, needs macOS Automation Mode and takes over the mouse.
 ui-test: project
-    {{ xcodebuild }} -scheme FuretUITests test | xcbeautify
+    {{ xcodebuild }} -scheme HurooUITests test | xcbeautify
 
-# Build and open the Debug app in the background: just run FURET_STATE=memory, then scripts/furet state.
+# Build and open the Debug app in the background: just run HUROO_STATE=memory, then scripts/huroo state.
 run *args:
     scripts/run.sh {{ args }}
 
 # Scroll and sort timings of a Release build on a folder.
 bench dir: (build "-configuration" "Release")
-    FURET_DIR="{{ dir }}" FURET_BENCH=1 build/DerivedData/Build/Products/Release/Furet.app/Contents/MacOS/Furet
+    HUROO_DIR="{{ dir }}" HUROO_BENCH=1 build/DerivedData/Build/Products/Release/Huroo.app/Contents/MacOS/Huroo
 
-# furet.app: typecheck and build what CI builds (website/dist).
+# huroo.app: typecheck and build what CI builds (website/dist).
 website:
     cd website && pnpm install --frozen-lockfile && pnpm typecheck && pnpm build
 

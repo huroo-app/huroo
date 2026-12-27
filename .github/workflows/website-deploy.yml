@@ -82,7 +82,7 @@ jobs:
 
           PAYLOAD=$(jq -n \
             --arg composeId "$DOKPLOY_COMPOSE_ID" \
-            --arg title "Deploy Furet website" \
+            --arg title "Deploy Huroo website" \
             --arg description "GitHub Actions run $GITHUB_RUN_NUMBER: $DOCKER_REGISTRY/$WEBSITE_IMAGE:$TAG" \
             '{ composeId: $composeId, title: $title, description: $description }')
 

@@ -52,13 +52,13 @@ jobs:
 
       - run: just rust
 
-      # FuretKit's tests open windows: the runner has a logged-in GUI session.
+      # HurooKit's tests open windows: the runner has a logged-in GUI session.
       - run: just swift
 
       # The app target and Sparkle, unsigned: CI holds no certificate.
       - run: just build CODE_SIGNING_ALLOWED=NO
 
-  # furet.app: its own pnpm project, built like the deploy builds it.
+  # huroo.app: its own pnpm project, built like the deploy builds it.
   website:
     runs-on: ubuntu-latest
     timeout-minutes: 10

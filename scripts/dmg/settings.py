@@ -1,5 +1,5 @@
-# dmgbuild settings for Furet's disk image, run from the repository's root by scripts/release.sh
-# with -D app=<path to Furet.app>. Icon locations are icon centers, in points from the window's
+# dmgbuild settings for Huroo's disk image, run from the repository's root by scripts/release.sh
+# with -D app=<path to Huroo.app>. Icon locations are icon centers, in points from the window's
 # top left corner: they match the arrow drawn in background.png (640x400, and its @2x).
 import os.path
 

@@ -1,6 +1,6 @@
 {
   "$schema": "https://unpkg.com/portcall/schema.json",
-  "name": "furet",
+  "name": "huroo",
   "services": {
     "website": {
       "command": "pnpm dev",
