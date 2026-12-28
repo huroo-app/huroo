@@ -1,13 +1,14 @@
 import AppKit
 import ImageIO
 import Quartz
+import QuickLookThumbnailing
 
 /// View > Show Preview: the selected item at the side of the window, as Quick Look draws it, with
 /// what Get Info would say of it. With nothing selected it shows the folder; with several items,
-/// how many there are.
+/// a pile of their first thumbnails and how many there are.
 final class PreviewController: NSViewController {
   private let quickLook = QLPreviewView(frame: .zero, style: .compact)!
-  /// In Quick Look's place for several items: their icons stacked.
+  /// In Quick Look's place for several items: their thumbnails piled up.
   private let stack = NSImageView()
   private let name = NSTextField(wrappingLabelWithString: "")
   /// Holds the grid of facts, made anew for each item.
@@ -40,10 +41,10 @@ final class PreviewController: NSViewController {
       quickLook.trailingAnchor.constraint(equalTo: root.trailingAnchor, constant: -12),
       square,
       quickLook.heightAnchor.constraint(greaterThanOrEqualToConstant: 80),
-      stack.centerXAnchor.constraint(equalTo: quickLook.centerXAnchor),
-      stack.centerYAnchor.constraint(equalTo: quickLook.centerYAnchor),
-      stack.widthAnchor.constraint(equalToConstant: 128),
-      stack.heightAnchor.constraint(equalToConstant: 128),
+      stack.topAnchor.constraint(equalTo: quickLook.topAnchor),
+      stack.bottomAnchor.constraint(equalTo: quickLook.bottomAnchor),
+      stack.leadingAnchor.constraint(equalTo: quickLook.leadingAnchor),
+      stack.trailingAnchor.constraint(equalTo: quickLook.trailingAnchor),
       name.topAnchor.constraint(equalTo: quickLook.bottomAnchor, constant: 12),
       name.leadingAnchor.constraint(equalTo: root.leadingAnchor, constant: 16),
       name.trailingAnchor.constraint(equalTo: root.trailingAnchor, constant: -16),
@@ -86,13 +87,26 @@ final class PreviewController: NSViewController {
     guard items.count == 1, let path = items.first else {
       quickLook.previewItem = nil
       quickLook.isHidden = true
-      stack.image = NSWorkspace.shared.icon(forFiles: items)
+      let top = Array(items.prefix(Self.pileCount))
+      stack.image = Self.pile(top.map(Icons.icon(forPath:)))
       stack.isHidden = false
       name.stringValue = String(localized: "\(items.count) items", bundle: .module)
       fill([])
-      let total = await Task.detached { Facts.totalSize(items) }.value
-      guard shown == items, total > 0 else { return }
-      fill([(String(localized: "Size:", bundle: .module), Format.size(total))])
+      async let total = Task.detached { Facts.totalSize(items) }.value
+      let scale = view.window?.backingScaleFactor ?? 2
+      let thumbnails = await Self.thumbnails(top, scale: scale)
+      if shown == items {
+        stack.image = Self.pile(
+          zip(top, thumbnails).map { path, image in
+            image.map {
+              NSImage(cgImage: $0, size: NSSize(width: CGFloat($0.width) / scale, height: CGFloat($0.height) / scale))
+            }
+              ?? Icons.icon(forPath: path)
+          })
+      }
+      let size = await total
+      guard shown == items, size > 0 else { return }
+      fill([(String(localized: "Size:", bundle: .module), Format.size(size))])
       return
     }
     quickLook.isHidden = false
@@ -102,6 +116,59 @@ final class PreviewController: NSViewController {
     let facts = await Task.detached { Facts(path: path) }.value
     guard shown == items else { return }
     fill(facts.rows)
+  }
+
+  /// How many of several items the pile shows, like Finder.
+  private static let pileCount = 5
+  nonisolated private static let pileSide: CGFloat = 256
+  /// Each layer's tilt, the top one first.
+  private static let pileAngles: [CGFloat] = [-3, 6, -9, 11, -6]
+
+  /// Quick Look's thumbnails of `paths` as Finder decorates them in icon view, in their order.
+  nonisolated private static func thumbnails(_ paths: [String], scale: CGFloat) async -> [CGImage?] {
+    await withTaskGroup(of: (Int, CGImage?).self) { group in
+      for (index, path) in paths.enumerated() {
+        group.addTask {
+          let request = QLThumbnailGenerator.Request(
+            fileAt: URL(fileURLWithPath: path),
+            size: CGSize(width: pileSide, height: pileSide),
+            scale: scale,
+            representationTypes: .all
+          )
+          request.iconMode = true
+          let image = await withCheckedContinuation { continuation in
+            QLThumbnailGenerator.shared.generateBestRepresentation(for: request) { representation, _ in
+              continuation.resume(returning: representation?.cgImage)
+            }
+          }
+          return (index, image)
+        }
+      }
+      var images = [CGImage?](repeating: nil, count: paths.count)
+      for await (index, image) in group { images[index] = image }
+      return images
+    }
+  }
+
+  /// `images` piled up, the first on top, each turned a little like a heap of prints.
+  private static func pile(_ images: [NSImage]) -> NSImage {
+    let side = pileSide
+    return NSImage(size: NSSize(width: side, height: side), flipped: false) { _ in
+      // Small enough that the most tilted layer stays inside the square.
+      let box = side * 0.72
+      for (index, image) in images.enumerated().reversed() where image.size.width > 0 && image.size.height > 0 {
+        let fit = min(box / image.size.width, box / image.size.height)
+        let size = NSSize(width: image.size.width * fit, height: image.size.height * fit)
+        NSGraphicsContext.saveGraphicsState()
+        let transform = NSAffineTransform()
+        transform.translateX(by: side / 2, yBy: side / 2)
+        transform.rotate(byDegrees: pileAngles[index % pileAngles.count])
+        transform.concat()
+        image.draw(in: NSRect(x: -size.width / 2, y: -size.height / 2, width: size.width, height: size.height))
+        NSGraphicsContext.restoreGraphicsState()
+      }
+      return true
+    }
   }
 
   private func fill(_ facts: [(String, String)]) {
