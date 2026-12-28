@@ -160,7 +160,8 @@ public final class AppController: NSObject, NSApplicationDelegate, NSMenuItemVal
     let select = reveal ? path : nil
     let tab = front.map { openTab(at: folder, select: select, nextTo: $0) } ?? openWindow(at: folder, select: select)
     tab.window?.makeKeyAndOrderFront(nil)
-    NSApp.activate()
+    // From Quick Open the app in front never yields, so a plain activate() is refused.
+    NSApp.activate(ignoringOtherApps: true)
   }
 
   /// `HUROO_DIR` alone when given, else the windows of last time, else home. The first window
